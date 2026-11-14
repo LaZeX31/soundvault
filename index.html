@@ -2732,6 +2732,7 @@ let pendingSongs = [];
 let selectMode = false;
 let selectedIds = new Set();
 let activeQueueTab = 'upcoming';
+let svQueueLastSig = null, svQueuePushTimer = null; // file d'attente synchronisée entre appareils (voir plus bas)
 const COVERS = ['cover-1','cover-2','cover-3','cover-4','cover-5','cover-6'];
 
 // ── PERSISTANCE ──
@@ -2744,6 +2745,7 @@ function saveState() {
       currentTime: audio ? audio.currentTime : 0,
     }));
   } catch(e) {}
+  try { svQueueMaybePush(); } catch(e) {}
 }
 
 function restoreState() {
@@ -2894,6 +2896,7 @@ function loadAll() {
       if (dedupedAny && currentUser) pushPlaylistsToCloud();
       renderPlaylists();
       restoreState();
+      try { svQueueLastSig = svQueueSig(); } catch (e) {}
     };
   };
 }
@@ -4017,8 +4020,9 @@ function prevSong() {
   playSong(list[(idx - 1 + list.length) % list.length], currentPlaylistId);
 }
 
-function getQueue() {
-  if (currentPlaylistId) { const p = playlists.find(x => x.id === currentPlaylistId); return p ? [...new Set(p.songs)] : []; }
+function getQueue(pid) {
+  if (pid === undefined) pid = currentPlaylistId;
+  if (pid) { const p = playlists.find(x => x.id === pid); return p ? [...new Set(p.songs)] : []; }
   return songs.map(s => s.id);
 }
 
@@ -4919,8 +4923,18 @@ function switchQueueTab(tab) {
 }
 
 // Toucher un son dans la file : il se lance et la file repart juste après lui (ce qui était avant est passé)
+function svQCtx() {
+  try {
+    if (svLiveRemote && audio.paused) {
+      const pid = svLiveRemote.pid && playlists.some(p => p.id === svLiveRemote.pid) ? svLiveRemote.pid : null;
+      return { sid: svLiveRemote.sid, pid };
+    }
+  } catch (e) {}
+  return { sid: currentSongId, pid: currentPlaylistId };
+}
 function playFromQueue(kind, qi) {
-  const pid = currentPlaylistId;
+  const ctx = svQCtx();
+  const pid = ctx.pid;
   const qKey = pid || 'all';
   let sid;
   if (kind === 'manual') {
@@ -4930,7 +4944,7 @@ function playFromQueue(kind, qi) {
     const sq = shuffleQueues[qKey];
     if (sq && sq.length) { sid = sq[qi]; if (!sid) return; shuffleQueues[qKey] = sq.slice(qi + 1); }
     else {
-      const list = getQueue(); sid = list[list.indexOf(currentSongId) + 1 + qi]; if (!sid) return;
+      const list = getQueue(pid); sid = list[list.indexOf(ctx.sid) + 1 + qi]; if (!sid) return;
     }
     manualQueue = [];
   }
@@ -4939,13 +4953,14 @@ function playFromQueue(kind, qi) {
 
 function renderQueue() {
   const el = document.getElementById('queueScroll');
+  const ctx = svQCtx(), curSid = ctx.sid, curPid = ctx.pid;
   if (activeQueueTab === 'history') {
     const pastIds = [...playHistory].reverse();
     if (!pastIds.length) { el.innerHTML = '<div style="text-align:center;padding:30px;color:var(--muted);font-size:13px;">Aucun son écouté récemment</div>'; return; }
     el.innerHTML = pastIds.map(sid => {
       const s = songs.find(x => x.id === sid); if (!s) return '';
       const c = COVERS[parseInt(s.id) % COVERS.length];
-      return `<div class="queue-item${sid===currentSongId?' current':' queue-item-past'}" onclick="playSong('${sid}','${currentPlaylistId||''}')">
+      return `<div class="queue-item${sid===curSid?' current':' queue-item-past'}" onclick="playSong('${sid}','${curPid||''}')">
         <div class="queue-item-cover ${c}">🎵</div>
         <div class="queue-item-name">${escHtml(cleanName(s.name))}</div>
       </div>`;
@@ -4954,8 +4969,8 @@ function renderQueue() {
   }
   // Onglet "À venir"
   let html = '';
-  if (currentSongId) {
-    const s = songs.find(x => x.id === currentSongId);
+  if (curSid) {
+    const s = songs.find(x => x.id === curSid);
     if (s) { const c = COVERS[parseInt(s.id)%COVERS.length]; html += '<div class="queue-section-label">En cours</div><div class="queue-item current"><div class="queue-item-cover '+c+'">🎵</div><div class="queue-item-name">'+cleanName(s.name)+'</div></div>'; }
   }
   if (manualQueue && manualQueue.length) {
@@ -4966,10 +4981,10 @@ function renderQueue() {
       html += `<div class="queue-item" style="border-left:2px solid var(--green);padding-left:6px;" onclick="playFromQueue('manual',${qi})"><div class="queue-item-cover ${c}">🎵</div><div class="queue-item-name">${escHtml(cleanName(s.name))}</div></div>`;
     });
   }
-  const list = getQueue();
-  const qKey = currentPlaylistId || 'all';
+  const list = getQueue(curPid);
+  const qKey = curPid || 'all';
   const currentQueue = shuffleQueues[qKey] || [];
-  let upcoming = currentQueue.length ? currentQueue : (list.length ? list.slice(list.indexOf(currentSongId)+1) : []);
+  let upcoming = currentQueue.length ? currentQueue : (list.length ? list.slice(list.indexOf(curSid)+1) : []);
   if (upcoming.length) {
     html += '<div class="queue-section-label">À venir</div>';
     upcoming.forEach((sid, qi) => {
@@ -6188,6 +6203,7 @@ async function svSyncPull(force) {
     svSyncOk = true;
     const rows = data || [], byKey = {};
     rows.forEach(r => { byKey[r.key] = r.data; });
+    if (byKey['queue']) svQueueApply(byKey['queue']);
 
     // Thème : le plus récent gagne
     const th = byKey['theme'];
@@ -6340,12 +6356,14 @@ function svLiveAuth() {
   svLiveCh = sb.channel('sv-live:' + currentUser.id, { config: { broadcast: { self: false } } })
     .on('broadcast', { event: 'state' }, m => svLiveOnState(m.payload))
     .on('broadcast', { event: 'hello' }, () => svLiveSend())
+    .on('broadcast', { event: 'queue' }, m => svQueueApply(m.payload))
     .subscribe(st => {
       if (st !== 'SUBSCRIBED') return;
       svLiveReady = true;
       svLiveCh.send({ type: 'broadcast', event: 'hello', payload: { dev: SV_DEVICE_ID } });
       svLiveSend();
       svLiveLoadLast();
+      svQueueLoad();
     });
 }
 function svLiveState(extra) {
@@ -6393,6 +6411,7 @@ function svLiveShow(st) {
     document.getElementById('player-title').textContent = st.title;
     document.getElementById('player-playlist').textContent = st.pl || '—';
     svRemoteIcon(); svRemoteProgress();
+    svQueueRefreshIfNeeded();
     return;
   }
   if (!svLiveRemote) return;
@@ -6407,6 +6426,7 @@ function svLiveShow(st) {
   document.getElementById('timeNow').textContent = fmt(audio.currentTime || 0);
   document.getElementById('timeTotal').textContent = fmt(d);
   setPlayIcon(!audio.paused);
+  svQueueRefreshIfNeeded(true);
 }
 function svLiveOnState(st) {
   if (!st || st.dev === SV_DEVICE_ID || !st.title) return;
@@ -6436,11 +6456,63 @@ const svLiveLeave = () => { if (svRemoteMode()) return; svActTouch(); svLiveSend
 window.addEventListener('pagehide', svLiveLeave);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && audio.paused) svLivePersist(); });
 
+// ── FILE D'ATTENTE SYNCHRONISÉE ENTRE APPAREILS ──
+// Une ligne « queue » dans user_sync (la plus récente gagne) + diffusion en direct sur le même canal que la reprise entre appareils.
+// Elle contient : « Jouer ensuite », l'historique, les files mélangées par playlist et le mode aléatoire.
+// La playlist écoutée voyage avec la ligne « nowplaying » (reprise) : en mode reprise, la file affichée est celle de la playlist de l'autre appareil.
+function svQueueTs() { try { return parseInt(localStorage.getItem('sv_queue_ts') || '0', 10) || 0; } catch (e) { return 0; } }
+function svQueueSetTs(t) { try { localStorage.setItem('sv_queue_ts', String(t)); } catch (e) {} }
+function svQueueSnapshot() { return { q: manualQueue || [], h: playHistory || [], sq: shuffleQueues || {}, sh: !!shuffleMode }; }
+function svQueueSig() { return JSON.stringify(svQueueSnapshot()); }
+function svQueueMaybePush() {
+  const sig = svQueueSig();
+  if (svQueueLastSig === null) { svQueueLastSig = sig; return; }
+  if (sig === svQueueLastSig) return;
+  svQueueLastSig = sig;
+  if (!cloudReady || !currentUser) return;
+  clearTimeout(svQueuePushTimer); svQueuePushTimer = setTimeout(svQueuePush, 600);
+}
+function svQueuePush() {
+  if (!cloudReady || !currentUser) return;
+  const ts = Math.max(Date.now(), svQueueTs() + 1);
+  svQueueSetTs(ts);
+  const d = Object.assign({ dev: SV_DEVICE_ID, ts }, svQueueSnapshot());
+  svCloudUpsert('queue', d);
+  try { if (svLiveReady && svLiveCh && JSON.stringify(d).length < 200000) svLiveCh.send({ type: 'broadcast', event: 'queue', payload: d }); } catch (e) {}
+}
+function svQueueApply(d) {
+  if (!d || d.dev === SV_DEVICE_ID || typeof d.ts !== 'number' || d.ts <= svQueueTs()) return;
+  manualQueue = Array.isArray(d.q) ? d.q.slice() : [];
+  playHistory = Array.isArray(d.h) ? d.h.slice(-50) : [];
+  const sq = {};
+  for (const k in (d.sq || {})) if (Array.isArray(d.sq[k])) sq[k] = d.sq[k].slice();
+  shuffleQueues = sq;
+  if (!!d.sh !== shuffleMode) { shuffleMode = !!d.sh; const b = document.getElementById('btnShuffle'); if (b) b.classList.toggle('active', shuffleMode); }
+  svQueueSetTs(d.ts);
+  svQueueLastSig = svQueueSig(); // ce qu'on vient de recevoir ne repart pas dans le cloud
+  saveState();
+  if (document.getElementById('queuePanel').classList.contains('open')) renderQueue();
+}
+async function svQueueLoad() {
+  try {
+    const { data } = await sb.from('user_sync').select('data').eq('user_id', currentUser.id).eq('key', 'queue').maybeSingle();
+    if (data && data.data) svQueueApply(data.data);
+  } catch (e) {}
+}
+// Le panneau de la file suit la musique / playlist de l'autre appareil quand elle change (mode reprise)
+let svQueueCtxKey = '';
+function svQueueRefreshIfNeeded(force) {
+  const c = svQCtx(), k = (c.sid || '') + '|' + (c.pid || '');
+  if (!force && k === svQueueCtxKey) return;
+  svQueueCtxKey = k;
+  if (document.getElementById('queuePanel').classList.contains('open')) renderQueue();
+}
+
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '3.6';
+const APP_VERSION = '3.7';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Playlists : la dernière écoutée passe toujours en premier, et la synchro ne remet plus l'ordre à zéro", "Carte Windows : l'icône ▶/⏸ est corrigée et le volume est toujours affiché", "Appli Windows : une carte « en cours de lecture » s'affiche en haut à gauche quand tu changes de musique ou mets pause avec un raccourci (nécessite la dernière version du .exe)", "Téléphone : la notification de l'écran verrouillé ne disparaît plus quand tu changes de musique", "Volume sur PC : tu peux taper le nombre à côté du curseur pour régler le volume précisément", "Onglet Musiques : le menu ⋯ est de retour sur chaque musique (pour pouvoir la renommer, l’ajouter à la file ou à une playlist)","Volume sur PC : un nombre de 0 à 100 s’affiche à côté du curseur","Couper des musiques : le temps de la musique s’affiche pendant l’écoute de l’extrait","Appli Windows : nouveaux Paramètres › Raccourcis, des touches qui contrôlent SoundVault même en arrière-plan (lecture, suivant, précédent, volume)"];
+const APP_NOTES = ["File d’attente : la même sur PC, téléphone et tes autres appareils (ajouts, ordre, historique, mode aléatoire), mise à jour en direct", "Reprise entre appareils : la file d’attente affiche la musique et la playlist de l’autre appareil, et on peut la lancer ici", "Appli Windows : la carte « en cours de lecture » passe maintenant devant les jeux en plein écran (nécessite la dernière version du .exe)"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
