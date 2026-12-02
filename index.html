@@ -1018,6 +1018,22 @@ body:not(.queue-open) header {
 .set-row.upd-available .set-ico.g4 { background: linear-gradient(135deg, var(--green-hi), var(--green-lo)); }
 .set-row.upd-available { border-color: rgba(var(--green-rgb),0.45); background: rgba(var(--green-rgb),0.08); }
 #modal-shortcuts { z-index: 205; }
+.sc-card { background: var(--bg3); border: 1px solid color-mix(in srgb, var(--text) 7%, transparent); border-radius: 18px; overflow: hidden; margin-bottom: 16px; }
+.sc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 14px; cursor: pointer; transition: background .15s; }
+.sc-row + .sc-row { border-top: 1px solid color-mix(in srgb, var(--text) 6%, transparent); }
+.sc-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.sc-row.cap { background: rgba(var(--green-rgb),0.12); box-shadow: inset 3px 0 0 var(--green); }
+.sc-ico { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: rgba(var(--green-rgb),0.14); color: var(--green); flex: none; }
+.sc-ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sc-name { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; }
+.sc-keys { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.sc-keys kbd { font: 600 12px/1 'DM Sans', sans-serif; color: var(--text); padding: 5px 8px 6px; min-width: 24px; text-align: center; border-radius: 7px; background: var(--bg4); border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); border-bottom-width: 2px; }
+.sc-keys i { font-style: normal; opacity: .4; font-size: 11px; }
+.sc-keys em { font-style: normal; color: var(--green); font-weight: 600; }
+.sc-none { opacity: .55; }
+.sc-x { width: 26px; height: 26px; border-radius: 50%; border: none; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
+.sc-x:hover { background: rgba(255,79,79,0.14); color: #ff4f4f; }
+.sc-warn { flex-basis: 100%; padding-left: 46px; font-size: 11.5px; color: #ff8a6b; }
 .set-chip {
   flex-shrink: 0; padding: 5px 11px; border-radius: 999px;
   font-size: 12px; font-weight: 700; font-family: 'DM Sans', sans-serif;
@@ -2153,7 +2169,7 @@ header .btn-icon, header .btn-add { box-shadow: none; }
     <div class="back-bar">
       <button class="btn-back" style="margin-bottom:0;" onclick="showPage('playlists')">← Retour</button>
     </div>
-    <div class="section-title">⬇️ Ajouter des musiques</div>
+    <div class="section-title"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg> Ajouter des musiques</div>
     <div class="up-sub">Importe tes MP3 depuis ton appareil. Pas de fichier ? Récupères-en un en deux clics juste en dessous.</div>
     <div class="upload-zone" id="uploadZone">
       <input type="file" id="fileInput" accept="audio/mpeg,.mp3" multiple>
@@ -2170,7 +2186,7 @@ header .btn-icon, header .btn-add { box-shadow: none; }
         <div class="ul-go">›</div>
       </a>
       <a href="https://notube.lol/fr/download?token=b462cee3ab274a75be26f0585d83ea29" target="_blank" class="upload-link">
-        <div class="ul-ico cv">⬇️</div>
+        <div class="ul-ico cv"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></div>
         <div class="ul-txt"><strong>Convertir en MP3</strong><span>Colle le lien, télécharge le MP3, puis importe-le</span></div>
         <div class="ul-go">›</div>
       </a>
@@ -2313,11 +2329,12 @@ header .btn-icon, header .btn-add { box-shadow: none; }
 <!-- MODAL RENOMMER MUSIQUE -->
 <div class="modal-overlay" id="modal-rename-song">
   <div class="modal-box">
-    <div class="modal-title">✏️ Renommer la musique</div>
+    <div class="modal-title">✏️ Modifier la musique</div>
     <input class="modal-input" id="renameSongInput" placeholder="Nouveau nom..." maxlength="50">
+    <input class="modal-input" id="renameArtistInput" placeholder="Artiste (facultatif)" maxlength="40" style="margin-top:10px;">
     <div class="modal-actions">
       <button class="btn-secondary" onclick="closeModal('modal-rename-song')">Annuler</button>
-      <button class="btn-primary" onclick="confirmRenameSong()">Renommer</button>
+      <button class="btn-primary" onclick="confirmRenameSong()">Enregistrer</button>
     </div>
   </div>
 </div>
@@ -2397,7 +2414,7 @@ header .btn-icon, header .btn-add { box-shadow: none; }
   <span id="selectCount" style="font-size:13px;color:#f0f0ff;font-weight:600;">0 sélectionnée(s)</span>
   <div style="display:flex;gap:8px;">
     <button onclick="bulkAddToPlaylist()" style="background:var(--bg4);border:none;color:var(--text);padding:8px 12px;border-radius:10px;font-size:12px;cursor:pointer;font-family:'DM Sans',sans-serif;">📂 Ajouter</button>
-    <button onclick="bulkDownload()" style="background:var(--bg4);border:none;color:var(--text);padding:8px 12px;border-radius:10px;font-size:12px;cursor:pointer;font-family:'DM Sans',sans-serif;">⬇️ Télécharger</button>
+    <button onclick="bulkDownload()" style="background:var(--bg4);border:none;color:var(--text);padding:8px 12px;border-radius:10px;font-size:12px;cursor:pointer;font-family:'DM Sans',sans-serif;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg> Télécharger</button>
     <button onclick="bulkDelete()" style="background:#ff4f4f;border:none;color:white;padding:8px 12px;border-radius:10px;font-size:12px;cursor:pointer;font-family:'DM Sans',sans-serif;font-weight:600;">🗑 Supprimer</button>
   </div>
 </div>
@@ -2435,11 +2452,6 @@ header .btn-icon, header .btn-add { box-shadow: none; }
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
         </div>
         <div class="set-txt"><strong>Jeux</strong><span>Blind test et Musique mystère</span></div>
-        <div class="set-chev">›</div>
-      </div>
-      <div class="set-row" id="setShortcutsRow" style="display:none;" onclick="openShortcuts()">
-        <div class="set-ico g4" style="font-size:22px;">⌨️</div>
-        <div class="set-txt"><strong>Raccourcis</strong><span>Touches pour contrôler SoundVault, même en arrière-plan</span></div>
         <div class="set-chev">›</div>
       </div>
       <div class="set-row" onclick="openPrefs()">
@@ -2782,7 +2794,7 @@ function restoreState() {
         const plName = s.currentPlaylistId
           ? (playlists.find(p => p.id === s.currentPlaylistId)?.name || '—')
           : 'Toutes les musiques';
-        document.getElementById('player-playlist').textContent = plName;
+        document.getElementById('player-playlist').textContent = getArtist(song.id) || plName;
         loadAudioSrc(song.data);
         currentCuts = normalizeCuts(getFx(song.id).cuts, 0);
         applySongGain(song.id);
@@ -3381,6 +3393,7 @@ function openRenameSong(sid) {
   if (!s) return;
   renamingSongId = sid;
   document.getElementById('renameSongInput').value = cleanName(s.name);
+  document.getElementById('renameArtistInput').value = getArtist(sid);
   openModal('modal-rename-song');
   setTimeout(() => document.getElementById('renameSongInput').focus(), 100);
 }
@@ -3391,6 +3404,7 @@ function confirmRenameSong() {
   const s = songs.find(x => x.id === renamingSongId);
   if (!s) return;
   s.name = name;
+  { const av = document.getElementById('renameArtistInput').value.trim(); if (av !== getArtist(s.id)) { setArtist(s.id, av, false); svRefreshPlayerLabel(); } }
   svSetPendingRename(s.id, name);
   safePut('songs', s, name);
   closeModal('modal-rename-song');
@@ -3517,7 +3531,7 @@ function renderSongs() {
       ${selectMode ? `<div class="select-check${checked?' checked':''}">${checked?'✓':''}</div>` : `<div class="eq"><div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div></div>${!playing?`<div class=\"song-num\">${i+1}</div>`:''}`}
       <div class="song-cover ${c}">🎵</div>
       <div class="song-info"><div class="song-name">${escHtml(cleanName(s.name))}</div><div class="song-sub">${selectMode ? 'Appuie pour sélectionner' : 'Appuie pour ajouter à une playlist'}</div></div>
-      ${selectMode ? '' : `<button class="btn-delete" onclick="event.stopPropagation();downloadSong('${s.id}')" title="Télécharger">⬇️</button><button class="btn-delete" onclick="event.stopPropagation();deleteSong('${s.id}')">🗑</button>
+      ${selectMode ? '' : `<button class="btn-delete" onclick="event.stopPropagation();downloadSong('${s.id}')" title="Télécharger">${svDlIco(18)}</button><button class="btn-delete" onclick="event.stopPropagation();deleteSong('${s.id}')">🗑</button>
       <div class="song-menu-wrap">
         <button class="btn-dots" onclick="event.stopPropagation();toggleSongMenu(event,'${s.id}',null)">⋯</button>
         <div class="song-menu" id="menu-sr-${s.id}" style="display:none;">
@@ -3562,7 +3576,7 @@ function bulkAddToPlaylist() {
 function bulkDownload() {
   if (!selectedIds.size) return;
   const ids = [...selectedIds];
-  toast('⬇️ Téléchargement de ' + ids.length + ' musique(s)...');
+  toast('Téléchargement de ' + ids.length + ' musique(s)...');
   // Petit délai entre chaque téléchargement pour éviter que le navigateur les bloque
   ids.forEach((id, i) => setTimeout(() => downloadSong(id), i * 400));
   toggleSelectMode();
@@ -3577,6 +3591,7 @@ function bulkDelete() {
       songs = songs.filter(s => s.id !== id);
       playlists.forEach(p => { p.songs = p.songs.filter(x => x !== id); safePut('playlists', p, p.name); });
       if (songFx[id]) { delete songFx[id]; saveSongFx(); }
+    if (svArt[id]) { delete svArt[id]; svSaveArt(); }
       if (currentSongId === id) currentSongId = null;
       if (currentUser) deleteSongFromCloud(id);
     });
@@ -3629,7 +3644,7 @@ function filterSongs(query) {
       ${!playing?`<div class="song-num">${i+1}</div>`:''}
       <div class="song-cover ${c}">🎵</div>
       <div class="song-info"><div class="song-name">${escHtml(cleanName(s.name))}</div><div class="song-sub">Appuie pour ajouter à une playlist</div></div>
-      <button class="btn-delete" onclick="event.stopPropagation();downloadSong('${s.id}')" title="Télécharger">⬇️</button>
+      <button class="btn-delete" onclick="event.stopPropagation();downloadSong('${s.id}')" title="Télécharger">${svDlIco(18)}</button>
       <button class="btn-delete" onclick="event.stopPropagation();deleteSong('${s.id}')">🗑</button>
       <div class="song-menu-wrap">
         <button class="btn-dots" onclick="event.stopPropagation();toggleSongMenu(event,'${s.id}',null)">⋯</button>
@@ -3648,7 +3663,7 @@ function uploadCardHtml(s) {
   return `<div class="song-card" onclick="playSongDirect('${s.id}')">
         <div class="song-cover ${c}">🎵</div>
         <div class="song-info"><div class="song-name">${escHtml(cleanName(s.name))}</div></div>
-        <button class="btn-delete" onclick="event.stopPropagation();downloadSong('${s.id}')" title="Télécharger">⬇️</button>
+        <button class="btn-delete" onclick="event.stopPropagation();downloadSong('${s.id}')" title="Télécharger">${svDlIco(18)}</button>
         <button class="btn-delete" onclick="event.stopPropagation();deleteSong('${s.id}')">🗑</button>
       </div>`;
 }
@@ -3705,6 +3720,7 @@ function deleteSong(id) {
     songs = songs.filter(s => s.id !== id);
     playlists.forEach(p => { p.songs = p.songs.filter(x => x !== id); safePut('playlists', p, p.name); });
     if (songFx[id]) { delete songFx[id]; saveSongFx(); }
+    if (svArt[id]) { delete svArt[id]; svSaveArt(); }
     // On nettoie aussi la musique de toutes les files (manuelle + mélangées de chaque playlist) et de l'historique.
     manualQueue = manualQueue.filter(x => x !== id);
     for (const key in shuffleQueues) shuffleQueues[key] = shuffleQueues[key].filter(x => x !== id);
@@ -3859,7 +3875,7 @@ function playSong(sid, pid) {
   const cover = COVERS[parseInt(sid) % COVERS.length];
   document.getElementById('player-art').className = 'player-art ' + cover;
   document.getElementById('player-title').textContent = cleanName(s.name);
-  document.getElementById('player-playlist').textContent = pid ? (playlists.find(p=>p.id===pid)?.name || '—') : 'Toutes les musiques';
+  document.getElementById('player-playlist').textContent = getArtist(s.id) || (pid ? (playlists.find(p=>p.id===pid)?.name || '—') : 'Toutes les musiques');
   updateMediaSession(s, true); // titre + état « lecture » AVANT de changer la source : la notif ne disparaît plus
   loadAudioSrc(s.data);
   currentCuts = normalizeCuts(getFx(sid).cuts, 0);
@@ -3912,7 +3928,7 @@ function updateMediaSession(s, forcePlaying) {
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: cleanName(s.name),
-      artist: currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || 'SoundVault') : 'SoundVault',
+      artist: getArtist(s.id) || (currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || 'SoundVault') : 'SoundVault'),
       album: 'SoundVault',
       artwork: art ? [{ src: art, sizes: '512x512', type: 'image/png' }] : []
     });
@@ -4072,7 +4088,7 @@ function svPrefsPayload() {
   if (svPrefsT > 0) { const o = { t: svPrefsT }; SV_SYNC_PREFS.forEach(k => { o[k] = svPrefs[k]; }); return o; }
   return svCloudPrefsSeen; // rien changé sur cet appareil : on garde ce qui est déjà dans le cloud
 }
-function svFxPayload() { const p = svPrefsPayload(); return p ? { ...songFx, __prefs: p } : songFx; }
+function svFxPayload() { const p = svPrefsPayload(); const o = p ? { ...songFx, __prefs: p } : { ...songFx }; if (svArt && Object.keys(svArt).length) o.__art = svArt; return o; }
 function svMergePrefsFromCloud(cloudFx) {
   const c = cloudFx && cloudFx.__prefs;
   if (!c || typeof c !== 'object') return false;
@@ -4198,7 +4214,11 @@ function renderPrefs() {
   h += sw('autoResume', '▶️', 'g2', 'Reprise automatique', 'Relance la musique toute seule quand le téléphone la met en pause (appel, notification, autre appli). Rien ne repart si tu mets pause toi-même');
   h += '<div class="th-label" style="margin-top:14px;">Synchronisation</div>';
   h += sw('syncAuto', '🔄', 'g4', 'Synchro automatique', 'Vérifie le cloud à l\'ouverture et quand tu reviens sur l\'appli. Désactivée : seulement quand tu appuies sur « Resynchroniser »');
-  h += sw('dlAuto', '⬇️', 'g4', 'Télécharger les musiques du cloud', 'À chaque synchro, télécharge sur cet appareil les musiques de ton compte qui y manquent. Désactivé : seulement quand tu appuies sur « Resynchroniser »');
+  h += sw('dlAuto', svDlIco(22), 'g4', 'Télécharger les musiques du cloud', 'À chaque synchro, télécharge sur cet appareil les musiques de ton compte qui y manquent. Désactivé : seulement quand tu appuies sur « Resynchroniser »');
+  if (window.soundvaultDesktop && window.soundvaultDesktop.isDesktop) {
+    h += '<div class="th-label" style="margin-top:14px;">Clavier</div>';
+    h += '<div class="set-row" onclick="openShortcuts()"><div class="set-ico g2" style="font-size:22px;">⌨️</div><div class="set-txt"><strong>Raccourcis</strong><span>Touches pour contrôler SoundVault, même en arrière-plan</span></div><div class="set-chev">›</div></div>';
+  }
   h += '<div class="th-label" style="margin-top:14px;">Compte</div>';
   h += '<div class="set-row" onclick="openAccInfo()"><div class="set-ico g4" style="font-size:22px;">👤</div><div class="set-txt"><strong>Info du compte</strong><span>Mail et mot de passe</span></div><div class="set-chev">›</div></div>';
   h += '<div class="pf-note">Ces paramètres sont les mêmes sur tous tes appareils connectés au même compte.</div>';
@@ -4207,6 +4227,91 @@ function renderPrefs() {
 
 // ── RÉGLAGES PAR MUSIQUE (volume en dB + parties coupées) ──
 // Enregistrés dans le stockage de l'appareil : ils restent jusqu'à ce que tu les modifies.
+// ── ARTISTES (3.8) ──
+// Un artiste par musique, synchronisé avec le compte (dans le même bloc que les réglages par musique). Le nom de la musique ne change jamais.
+var svArt = {};
+try { svArt = JSON.parse(localStorage.getItem('sv_artists') || '{}') || {}; } catch (e) { svArt = {}; }
+function svDlIco(sz) { sz = sz || 18; return '<svg viewBox="0 0 24 24" width="' + sz + '" height="' + sz + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>'; }
+function svSaveArt() { try { localStorage.setItem('sv_artists', JSON.stringify(svArt)); } catch (e) {} scheduleFxPush(); }
+function getArtist(id) { const x = svArt && svArt[id]; return (x && x.a) || ''; }
+function setArtist(id, a, auto) { svArt[id] = { a: a, t: Date.now(), n: auto ? 1 : 0 }; svSaveArt(); }
+function svMergeArtFromCloud(cloudFx) {
+  const c = cloudFx && cloudFx.__art;
+  if (!c || typeof c !== 'object') return false;
+  let changed = false;
+  for (const id of Object.keys(c)) {
+    const x = c[id]; if (!x || typeof x !== 'object') continue;
+    const l = svArt[id];
+    if (!l || (x.t || 0) > (l.t || 0)) { svArt[id] = { a: String(x.a || ''), t: x.t || 0, n: x.n ? 1 : 0 }; changed = true; }
+  }
+  if (changed) { try { localStorage.setItem('sv_artists', JSON.stringify(svArt)); } catch (e) {} svRefreshPlayerLabel(); }
+  return changed;
+}
+function svRefreshPlayerLabel() {
+  try {
+    if (!currentSongId || (typeof svLiveRemote !== 'undefined' && svLiveRemote)) return;
+    const a = getArtist(currentSongId); if (!a) return;
+    document.getElementById('player-playlist').textContent = a;
+  } catch (e) {}
+}
+const svArtNorm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const svTitleCase = t => t.replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase());
+// Ton format : « Titre - Artiste » (ex. « tout donner - fave »)
+function svParseName(raw) {
+  const base = String(raw || '').replace(/\.(mp3|wav|ogg|m4a|flac|aac)$/i, '').replace(/_/g, ' ').trim();
+  const i = base.lastIndexOf(' - ');
+  const clean = x => x.replace(/\s*[\(\[].*$/, '').trim();
+  if (i > 0) return { title: clean(base.slice(0, i)), art: clean(base.slice(i + 3)) };
+  return { title: clean(base), art: '' };
+}
+async function svItunes(term) {
+  try {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 7000);
+    const r = await fetch('https://itunes.apple.com/search?media=music&entity=song&limit=10&term=' + encodeURIComponent(term), { signal: ctl.signal });
+    clearTimeout(tm);
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j.results || [];
+  } catch (e) { return null; }
+}
+// Renvoie l'artiste ('' si introuvable) ou undefined si pas de réseau (on réessaiera à la prochaine synchro)
+async function svFindArtistFor(song) {
+  const p = svParseName(song.name);
+  if (!p.title) return '';
+  const res = await svItunes(p.art ? p.title + ' ' + p.art : p.title);
+  if (res === null) return undefined;
+  const nt = svArtNorm(p.title), na = svArtNorm(p.art);
+  const has = (x, y) => x && y && (x.includes(y) || y.includes(x));
+  if (p.art) {
+    const ok = res.find(x => has(svArtNorm(x.trackName), nt) && has(svArtNorm(x.artistName), na));
+    if (ok) return ok.artistName;
+    const rev = res.find(x => has(svArtNorm(x.trackName), na) && has(svArtNorm(x.artistName), nt)); // ordre inversé : « Artiste - Titre »
+    if (rev) return rev.artistName;
+    return svTitleCase(p.art);
+  }
+  const ok = nt.length >= 3 && res.find(x => svArtNorm(x.trackName) === nt);
+  return ok ? ok.artistName : '';
+}
+let svArtRunning = false;
+async function svFindArtists() {
+  if (svArtRunning) return;
+  svArtRunning = true;
+  let found = 0;
+  try {
+    const todo = songs.filter(x => !svArt[x.id]).slice(0, 30);
+    for (const sg of todo) {
+      const a = await svFindArtistFor(sg);
+      if (a === undefined) break;
+      svArt[sg.id] = { a: a, t: Date.now(), n: 1 };
+      if (a) found++;
+      await new Promise(r => setTimeout(r, 200));
+    }
+    if (todo.length) { svSaveArt(); svRefreshPlayerLabel(); }
+    if (found) toast('🎤 ' + found + ' artiste(s) trouvé(s)');
+  } catch (e) {}
+  svArtRunning = false;
+}
+
 let songFx = {};
 try { songFx = JSON.parse(localStorage.getItem('sv_song_fx') || '{}') || {}; } catch (e) { songFx = {}; }
 function saveSongFx() {
@@ -4251,7 +4356,7 @@ function mergeFxFromCloud(cloudFx) {
   if (!cloudFx || typeof cloudFx !== 'object') return false;
   let changed = false;
   for (const id of Object.keys(cloudFx)) {
-    if (id === '__prefs') continue; // réglages de l'appli, pas une musique
+    if (id === '__prefs' || id === '__art') continue; // réglages de l'appli, pas une musique
     const c = cloudFx[id];
     if (!c || typeof c !== 'object') continue;
     const l = songFx[id];
@@ -5612,14 +5717,17 @@ async function syncFromCloud(opts) {
       const cloudFx = (userData && userData.fx) || {};
       const fxChanged = mergeFxFromCloud(cloudFx);
       const prefsChanged = svMergePrefsFromCloud(cloudFx);
-      const { __prefs: cloudPrefsRaw, ...cloudFxOnly } = cloudFx;
+      const artChanged = svMergeArtFromCloud(cloudFx);
+      const { __prefs: cloudPrefsRaw, __art: cloudArtRaw, ...cloudFxOnly } = cloudFx;
+      const artNeedPush = canon(svArt) !== canon(cloudArtRaw || {});
       const prefsNeedPush = svPrefsT > ((cloudPrefsRaw && cloudPrefsRaw.t) || 0);
-      if (fxChanged || prefsChanged) didWork = true;
-      if (canon(songFx) !== canon(cloudFxOnly) || prefsNeedPush) { didWork = true; await pushFxToCloud(); }
+      if (fxChanged || prefsChanged || artChanged) didWork = true;
+      if (canon(songFx) !== canon(cloudFxOnly) || prefsNeedPush || artNeedPush) { didWork = true; await pushFxToCloud(); }
       if (fxChanged) toast('🎚 Réglages de volume/coupes synchronisés');
     }
 
     renderSongs(); renderUploadSongs(); renderPlaylists();
+    try { svFindArtists(); } catch (e) {}
     try { if (document.getElementById('modal-prefs').classList.contains('show')) renderPrefs(); } catch (e) {}
     if (statusEl) statusEl.textContent = 'Synchronisé';
     if (added > 0) toast(`☁️ ${added} musique(s) récupérée(s)`);
@@ -6420,7 +6528,7 @@ function svLiveShow(st) {
   document.getElementById('player-art').textContent = '🎵';
   const s = currentSongId ? songs.find(x => x.id === currentSongId) : null;
   document.getElementById('player-title').textContent = s ? cleanName(s.name) : 'Aucune musique';
-  document.getElementById('player-playlist').textContent = s ? (currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || '—') : 'Toutes les musiques') : '—';
+  document.getElementById('player-playlist').textContent = s ? (getArtist(s.id) || (currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || '—') : 'Toutes les musiques')) : '—';
   const d = audio.duration || 0;
   document.getElementById('progressFill').style.width = (d ? (audio.currentTime / d) * 100 : 0) + '%';
   document.getElementById('timeNow').textContent = fmt(audio.currentTime || 0);
@@ -6510,9 +6618,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '3.7';
+const APP_VERSION = '3.8';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["File d’attente : la même sur PC, téléphone et tes autres appareils (ajouts, ordre, historique, mode aléatoire), mise à jour en direct", "Reprise entre appareils : la file d’attente affiche la musique et la playlist de l’autre appareil, et on peut la lancer ici", "Appli Windows : la carte « en cours de lecture » passe maintenant devant les jeux en plein écran (nécessite la dernière version du .exe)"];
+const APP_NOTES = ["Raccourcis : maintenant dans Paramètres (appli Windows), avec une fenêtre refaite : vraies petites touches, icônes, bouton pour effacer", "Icônes de téléchargement refaites partout", "Artistes : trouvés tout seuls à la synchro, modifiables dans ⋯ › Renommer, affichés au-dessus de la barre d’écoute, sur l’écran verrouillé et dans la carte Windows"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
@@ -7128,17 +7236,30 @@ function mmFinish(win) {
     return { acc: mods.concat(key).join('+') };
   }
 
+  const SC_ICO = {
+    playPause: '<path d="M6 5l9 7-9 7z"/><path d="M19 5v14"/>',
+    next: '<path d="M5 5l10 7-10 7z"/><path d="M19 5v14"/>',
+    previous: '<path d="M19 5L9 12l10 7z"/><path d="M5 5v14"/>',
+    volumeUp: '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
+    volumeDown: '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>'
+  };
+  const SC_GROUPS = [['Lecture', ['playPause', 'next', 'previous']], ['Volume', ['volumeUp', 'volumeDown']]];
+  const keysHtml = acc => acc ? acc.split('+').map(x => '<kbd>' + (NAMES[x] || x) + '</kbd>').join('<i>+</i>') : '<span class="sc-none">Aucun</span>';
   function render() {
     const body = document.getElementById('shortcutsBody');
     if (!body || !info) return;
-    let h = '<div class="pf-note">Touche un raccourci, puis appuie sur les touches voulues. Ils marchent même quand SoundVault est en arrière-plan. Échap annule, Retour arrière supprime le raccourci.</div>';
-    ACTIONS.forEach(a => {
-      const k = a[0], acc = info.shortcuts[k];
-      const failed = acc && info.status && info.status[k] === false;
-      const cap = capturing === k;
-      const sub = cap ? 'Appuie sur les touches…' : failed ? '⚠️ Déjà pris par Windows ou une autre appli : choisis-en un autre' : (acc && acc === info.defaults[k] ? 'Par défaut' : acc ? 'Personnalisé' : 'Désactivé');
-      h += `<div class="set-row" onclick="svScStart('${k}')"><div class="set-ico g2" style="font-size:22px;">${a[1]}</div><div class="set-txt"><strong>${a[2]}</strong><span>${sub}</span></div><div class="set-chip ${cap ? 'green' : ''}">${cap ? '…' : nice(acc)}</div></div>`;
+    let h = '<div class="pf-note">Touche une ligne, puis appuie sur tes touches. Ça marche même quand SoundVault est en arrière-plan.</div>';
+    SC_GROUPS.forEach(g => {
+      h += '<div class="th-label">' + g[0] + '</div><div class="sc-card">';
+      g[1].forEach(k => {
+        const a = ACTIONS.find(x => x[0] === k), acc = info.shortcuts[k];
+        const failed = acc && info.status && info.status[k] === false;
+        const cap = capturing === k;
+        h += `<div class="sc-row ${cap ? 'cap' : ''}" onclick="svScStart('${k}')"><span class="sc-ico"><svg viewBox="0 0 24 24">${SC_ICO[k]}</svg></span><span class="sc-name">${a[2]}</span><span class="sc-keys">${cap ? '<em>Appuie sur tes touches…</em>' : keysHtml(acc)}</span>${acc && !cap ? `<button class="sc-x" title="Effacer" onclick="event.stopPropagation();svScClear('${k}')">×</button>` : ''}${failed ? '<div class="sc-warn">Déjà pris par Windows ou une autre appli : choisis-en un autre</div>' : ''}</div>`;
+      });
+      h += '</div>';
     });
+    h += '<div class="pf-note">Échap annule. Chaque raccourci doit contenir Ctrl, Alt ou Maj, pour ne pas gêner quand tu écris.</div>';
     body.innerHTML = h;
   }
 
@@ -7159,6 +7280,7 @@ function mmFinish(win) {
   }
 
   window.svScStart = function (k) { capturing = k; render(); };
+  window.svScClear = function (k) { if (info) setKey(k, ''); };
   window.resetShortcuts = function () { if (info) { capturing = null; save(Object.assign({}, info.defaults)); } };
   window.openShortcuts = async function () {
     if (!info) info = await D.getShortcuts();
@@ -7201,7 +7323,7 @@ function mmFinish(win) {
         if (!cur || !D.showOverlay) return;
         D.showOverlay({
           title: cleanName(cur.name),
-          artist: currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || 'SoundVault') : 'SoundVault',
+          artist: getArtist(cur.id) || (currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || 'SoundVault') : 'SoundVault'),
           playing: !audio.paused,
           volume: Math.round(audio.volume * 100)
         });
