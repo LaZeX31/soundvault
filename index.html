@@ -2329,12 +2329,11 @@ header .btn-icon, header .btn-add { box-shadow: none; }
 <!-- MODAL RENOMMER MUSIQUE -->
 <div class="modal-overlay" id="modal-rename-song">
   <div class="modal-box">
-    <div class="modal-title">✏️ Modifier la musique</div>
+    <div class="modal-title">✏️ Renommer la musique</div>
     <input class="modal-input" id="renameSongInput" placeholder="Nouveau nom..." maxlength="50">
-    <input class="modal-input" id="renameArtistInput" placeholder="Artiste (facultatif)" maxlength="40" style="margin-top:10px;">
     <div class="modal-actions">
       <button class="btn-secondary" onclick="closeModal('modal-rename-song')">Annuler</button>
-      <button class="btn-primary" onclick="confirmRenameSong()">Enregistrer</button>
+      <button class="btn-primary" onclick="confirmRenameSong()">Renommer</button>
     </div>
   </div>
 </div>
@@ -2794,7 +2793,7 @@ function restoreState() {
         const plName = s.currentPlaylistId
           ? (playlists.find(p => p.id === s.currentPlaylistId)?.name || '—')
           : 'Toutes les musiques';
-        document.getElementById('player-playlist').textContent = getArtist(song.id) || plName;
+        document.getElementById('player-playlist').textContent = plName;
         loadAudioSrc(song.data);
         currentCuts = normalizeCuts(getFx(song.id).cuts, 0);
         applySongGain(song.id);
@@ -3393,7 +3392,6 @@ function openRenameSong(sid) {
   if (!s) return;
   renamingSongId = sid;
   document.getElementById('renameSongInput').value = cleanName(s.name);
-  document.getElementById('renameArtistInput').value = getArtist(sid);
   openModal('modal-rename-song');
   setTimeout(() => document.getElementById('renameSongInput').focus(), 100);
 }
@@ -3404,7 +3402,6 @@ function confirmRenameSong() {
   const s = songs.find(x => x.id === renamingSongId);
   if (!s) return;
   s.name = name;
-  { const av = document.getElementById('renameArtistInput').value.trim(); if (av !== getArtist(s.id)) { setArtist(s.id, av, false); svRefreshPlayerLabel(); } }
   svSetPendingRename(s.id, name);
   safePut('songs', s, name);
   closeModal('modal-rename-song');
@@ -3591,7 +3588,6 @@ function bulkDelete() {
       songs = songs.filter(s => s.id !== id);
       playlists.forEach(p => { p.songs = p.songs.filter(x => x !== id); safePut('playlists', p, p.name); });
       if (songFx[id]) { delete songFx[id]; saveSongFx(); }
-    if (svArt[id]) { delete svArt[id]; svSaveArt(); }
       if (currentSongId === id) currentSongId = null;
       if (currentUser) deleteSongFromCloud(id);
     });
@@ -3720,7 +3716,6 @@ function deleteSong(id) {
     songs = songs.filter(s => s.id !== id);
     playlists.forEach(p => { p.songs = p.songs.filter(x => x !== id); safePut('playlists', p, p.name); });
     if (songFx[id]) { delete songFx[id]; saveSongFx(); }
-    if (svArt[id]) { delete svArt[id]; svSaveArt(); }
     // On nettoie aussi la musique de toutes les files (manuelle + mélangées de chaque playlist) et de l'historique.
     manualQueue = manualQueue.filter(x => x !== id);
     for (const key in shuffleQueues) shuffleQueues[key] = shuffleQueues[key].filter(x => x !== id);
@@ -3875,7 +3870,7 @@ function playSong(sid, pid) {
   const cover = COVERS[parseInt(sid) % COVERS.length];
   document.getElementById('player-art').className = 'player-art ' + cover;
   document.getElementById('player-title').textContent = cleanName(s.name);
-  document.getElementById('player-playlist').textContent = getArtist(s.id) || (pid ? (playlists.find(p=>p.id===pid)?.name || '—') : 'Toutes les musiques');
+  document.getElementById('player-playlist').textContent = pid ? (playlists.find(p=>p.id===pid)?.name || '—') : 'Toutes les musiques';
   updateMediaSession(s, true); // titre + état « lecture » AVANT de changer la source : la notif ne disparaît plus
   loadAudioSrc(s.data);
   currentCuts = normalizeCuts(getFx(sid).cuts, 0);
@@ -3928,7 +3923,7 @@ function updateMediaSession(s, forcePlaying) {
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: cleanName(s.name),
-      artist: getArtist(s.id) || (currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || 'SoundVault') : 'SoundVault'),
+      artist: currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || 'SoundVault') : 'SoundVault',
       album: 'SoundVault',
       artwork: art ? [{ src: art, sizes: '512x512', type: 'image/png' }] : []
     });
@@ -4088,7 +4083,7 @@ function svPrefsPayload() {
   if (svPrefsT > 0) { const o = { t: svPrefsT }; SV_SYNC_PREFS.forEach(k => { o[k] = svPrefs[k]; }); return o; }
   return svCloudPrefsSeen; // rien changé sur cet appareil : on garde ce qui est déjà dans le cloud
 }
-function svFxPayload() { const p = svPrefsPayload(); const o = p ? { ...songFx, __prefs: p } : { ...songFx }; if (svArt && Object.keys(svArt).length) o.__art = svArt; return o; }
+function svFxPayload() { const p = svPrefsPayload(); return p ? { ...songFx, __prefs: p } : songFx; }
 function svMergePrefsFromCloud(cloudFx) {
   const c = cloudFx && cloudFx.__prefs;
   if (!c || typeof c !== 'object') return false;
@@ -4227,91 +4222,8 @@ function renderPrefs() {
 
 // ── RÉGLAGES PAR MUSIQUE (volume en dB + parties coupées) ──
 // Enregistrés dans le stockage de l'appareil : ils restent jusqu'à ce que tu les modifies.
-// ── ARTISTES (3.8) ──
-// Un artiste par musique, synchronisé avec le compte (dans le même bloc que les réglages par musique). Le nom de la musique ne change jamais.
-var svArt = {};
-try { svArt = JSON.parse(localStorage.getItem('sv_artists') || '{}') || {}; } catch (e) { svArt = {}; }
 function svDlIco(sz) { sz = sz || 18; return '<svg viewBox="0 0 24 24" width="' + sz + '" height="' + sz + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>'; }
-function svSaveArt() { try { localStorage.setItem('sv_artists', JSON.stringify(svArt)); } catch (e) {} scheduleFxPush(); }
-function getArtist(id) { const x = svArt && svArt[id]; return (x && x.a) || ''; }
-function setArtist(id, a, auto) { svArt[id] = { a: a, t: Date.now(), n: auto ? 1 : 0 }; svSaveArt(); }
-function svMergeArtFromCloud(cloudFx) {
-  const c = cloudFx && cloudFx.__art;
-  if (!c || typeof c !== 'object') return false;
-  let changed = false;
-  for (const id of Object.keys(c)) {
-    const x = c[id]; if (!x || typeof x !== 'object') continue;
-    const l = svArt[id];
-    if (!l || (x.t || 0) > (l.t || 0)) { svArt[id] = { a: String(x.a || ''), t: x.t || 0, n: x.n ? 1 : 0 }; changed = true; }
-  }
-  if (changed) { try { localStorage.setItem('sv_artists', JSON.stringify(svArt)); } catch (e) {} svRefreshPlayerLabel(); }
-  return changed;
-}
-function svRefreshPlayerLabel() {
-  try {
-    if (!currentSongId || (typeof svLiveRemote !== 'undefined' && svLiveRemote)) return;
-    const a = getArtist(currentSongId); if (!a) return;
-    document.getElementById('player-playlist').textContent = a;
-  } catch (e) {}
-}
-const svArtNorm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-const svTitleCase = t => t.replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase());
-// Ton format : « Titre - Artiste » (ex. « tout donner - fave »)
-function svParseName(raw) {
-  const base = String(raw || '').replace(/\.(mp3|wav|ogg|m4a|flac|aac)$/i, '').replace(/_/g, ' ').trim();
-  const i = base.lastIndexOf(' - ');
-  const clean = x => x.replace(/\s*[\(\[].*$/, '').trim();
-  if (i > 0) return { title: clean(base.slice(0, i)), art: clean(base.slice(i + 3)) };
-  return { title: clean(base), art: '' };
-}
-async function svItunes(term) {
-  try {
-    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 7000);
-    const r = await fetch('https://itunes.apple.com/search?media=music&entity=song&limit=10&term=' + encodeURIComponent(term), { signal: ctl.signal });
-    clearTimeout(tm);
-    if (!r.ok) return null;
-    const j = await r.json();
-    return j.results || [];
-  } catch (e) { return null; }
-}
-// Renvoie l'artiste ('' si introuvable) ou undefined si pas de réseau (on réessaiera à la prochaine synchro)
-async function svFindArtistFor(song) {
-  const p = svParseName(song.name);
-  if (!p.title) return '';
-  const res = await svItunes(p.art ? p.title + ' ' + p.art : p.title);
-  if (res === null) return undefined;
-  const nt = svArtNorm(p.title), na = svArtNorm(p.art);
-  const has = (x, y) => x && y && (x.includes(y) || y.includes(x));
-  if (p.art) {
-    const ok = res.find(x => has(svArtNorm(x.trackName), nt) && has(svArtNorm(x.artistName), na));
-    if (ok) return ok.artistName;
-    const rev = res.find(x => has(svArtNorm(x.trackName), na) && has(svArtNorm(x.artistName), nt)); // ordre inversé : « Artiste - Titre »
-    if (rev) return rev.artistName;
-    return svTitleCase(p.art);
-  }
-  const ok = nt.length >= 3 && res.find(x => svArtNorm(x.trackName) === nt);
-  return ok ? ok.artistName : '';
-}
-let svArtRunning = false;
-async function svFindArtists() {
-  if (svArtRunning) return;
-  svArtRunning = true;
-  let found = 0;
-  try {
-    const todo = songs.filter(x => !svArt[x.id]).slice(0, 30);
-    for (const sg of todo) {
-      const a = await svFindArtistFor(sg);
-      if (a === undefined) break;
-      svArt[sg.id] = { a: a, t: Date.now(), n: 1 };
-      if (a) found++;
-      await new Promise(r => setTimeout(r, 200));
-    }
-    if (todo.length) { svSaveArt(); svRefreshPlayerLabel(); }
-    if (found) toast('🎤 ' + found + ' artiste(s) trouvé(s)');
-  } catch (e) {}
-  svArtRunning = false;
-}
-
+try { localStorage.removeItem('sv_artists'); } catch (e) {}
 let songFx = {};
 try { songFx = JSON.parse(localStorage.getItem('sv_song_fx') || '{}') || {}; } catch (e) { songFx = {}; }
 function saveSongFx() {
@@ -4356,7 +4268,7 @@ function mergeFxFromCloud(cloudFx) {
   if (!cloudFx || typeof cloudFx !== 'object') return false;
   let changed = false;
   for (const id of Object.keys(cloudFx)) {
-    if (id === '__prefs' || id === '__art') continue; // réglages de l'appli, pas une musique
+    if (id === '__prefs' || id === '__art') continue; // __art : reste de l'ancienne version avec artistes, ignoré // réglages de l'appli, pas une musique
     const c = cloudFx[id];
     if (!c || typeof c !== 'object') continue;
     const l = songFx[id];
@@ -5717,17 +5629,14 @@ async function syncFromCloud(opts) {
       const cloudFx = (userData && userData.fx) || {};
       const fxChanged = mergeFxFromCloud(cloudFx);
       const prefsChanged = svMergePrefsFromCloud(cloudFx);
-      const artChanged = svMergeArtFromCloud(cloudFx);
-      const { __prefs: cloudPrefsRaw, __art: cloudArtRaw, ...cloudFxOnly } = cloudFx;
-      const artNeedPush = canon(svArt) !== canon(cloudArtRaw || {});
+      const { __prefs: cloudPrefsRaw, __art: cloudArtLeft, ...cloudFxOnly } = cloudFx;
       const prefsNeedPush = svPrefsT > ((cloudPrefsRaw && cloudPrefsRaw.t) || 0);
-      if (fxChanged || prefsChanged || artChanged) didWork = true;
-      if (canon(songFx) !== canon(cloudFxOnly) || prefsNeedPush || artNeedPush) { didWork = true; await pushFxToCloud(); }
+      if (fxChanged || prefsChanged) didWork = true;
+      if (canon(songFx) !== canon(cloudFxOnly) || prefsNeedPush || cloudArtLeft) { didWork = true; await pushFxToCloud(); }
       if (fxChanged) toast('🎚 Réglages de volume/coupes synchronisés');
     }
 
     renderSongs(); renderUploadSongs(); renderPlaylists();
-    try { svFindArtists(); } catch (e) {}
     try { if (document.getElementById('modal-prefs').classList.contains('show')) renderPrefs(); } catch (e) {}
     if (statusEl) statusEl.textContent = 'Synchronisé';
     if (added > 0) toast(`☁️ ${added} musique(s) récupérée(s)`);
@@ -6528,7 +6437,7 @@ function svLiveShow(st) {
   document.getElementById('player-art').textContent = '🎵';
   const s = currentSongId ? songs.find(x => x.id === currentSongId) : null;
   document.getElementById('player-title').textContent = s ? cleanName(s.name) : 'Aucune musique';
-  document.getElementById('player-playlist').textContent = s ? (getArtist(s.id) || (currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || '—') : 'Toutes les musiques')) : '—';
+  document.getElementById('player-playlist').textContent = s ? (currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || '—') : 'Toutes les musiques') : '—';
   const d = audio.duration || 0;
   document.getElementById('progressFill').style.width = (d ? (audio.currentTime / d) * 100 : 0) + '%';
   document.getElementById('timeNow').textContent = fmt(audio.currentTime || 0);
@@ -6620,7 +6529,7 @@ function svQueueRefreshIfNeeded(force) {
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
 const APP_VERSION = '3.8';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Raccourcis : maintenant dans Paramètres (appli Windows), avec une fenêtre refaite : vraies petites touches, icônes, bouton pour effacer", "Icônes de téléchargement refaites partout", "Artistes : trouvés tout seuls à la synchro, modifiables dans ⋯ › Renommer, affichés au-dessus de la barre d’écoute, sur l’écran verrouillé et dans la carte Windows"];
+const APP_NOTES = ["Raccourcis : maintenant dans Paramètres (appli Windows), avec une fenêtre refaite : vraies petites touches, icônes, bouton pour effacer", "Icônes de téléchargement refaites partout"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
@@ -7323,7 +7232,7 @@ function mmFinish(win) {
         if (!cur || !D.showOverlay) return;
         D.showOverlay({
           title: cleanName(cur.name),
-          artist: getArtist(cur.id) || (currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || 'SoundVault') : 'SoundVault'),
+          artist: currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || 'SoundVault') : 'SoundVault',
           playing: !audio.paused,
           volume: Math.round(audio.volume * 100)
         });
