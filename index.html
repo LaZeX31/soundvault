@@ -6527,9 +6527,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '3.8';
+const APP_VERSION = '3.9';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Raccourcis : maintenant dans Paramètres (appli Windows), avec une fenêtre refaite : vraies petites touches, icônes, bouton pour effacer", "Icônes de téléchargement refaites partout"];
+const APP_NOTES = ["Raccourcis : deux nouveaux, Aléatoire et Répéter (appli Windows, après reconstruction du .exe)"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
@@ -7118,7 +7118,9 @@ function mmFinish(win) {
     ['next', '⏭️', 'Musique suivante'],
     ['previous', '⏮️', 'Musique précédente'],
     ['volumeUp', '🔊', 'Volume +'],
-    ['volumeDown', '🔉', 'Volume −']
+    ['volumeDown', '🔉', 'Volume −'],
+    ['shuffle', '🔀', 'Aléatoire'],
+    ['repeat', '🔁', 'Répéter']
   ];
   const NAMES = { CommandOrControl: 'Ctrl', Super: 'Win', Up: '↑', Down: '↓', Left: '←', Right: '→', Space: 'Espace' };
   const SPECIAL = { Space: 'Space', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Enter: 'Enter', Tab: 'Tab', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert', Minus: '-', Equal: '=', Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", Backquote: '`', BracketLeft: '[', BracketRight: ']', Backslash: '\\', NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummult', NumpadDivide: 'numdiv', NumpadDecimal: 'numdec', MediaPlayPause: 'MediaPlayPause', MediaTrackNext: 'MediaNextTrack', MediaTrackPrevious: 'MediaPreviousTrack', MediaStop: 'MediaStop', AudioVolumeUp: 'VolumeUp', AudioVolumeDown: 'VolumeDown', AudioVolumeMute: 'VolumeMute' };
@@ -7150,17 +7152,21 @@ function mmFinish(win) {
     next: '<path d="M5 5l10 7-10 7z"/><path d="M19 5v14"/>',
     previous: '<path d="M19 5L9 12l10 7z"/><path d="M5 5v14"/>',
     volumeUp: '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
-    volumeDown: '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>'
+    volumeDown: '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
+    shuffle: '<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>',
+    repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>'
   };
-  const SC_GROUPS = [['Lecture', ['playPause', 'next', 'previous']], ['Volume', ['volumeUp', 'volumeDown']]];
+  const SC_GROUPS = [['Lecture', ['playPause', 'next', 'previous']], ['Volume', ['volumeUp', 'volumeDown']], ['Modes', ['shuffle', 'repeat']]];
   const keysHtml = acc => acc ? acc.split('+').map(x => '<kbd>' + (NAMES[x] || x) + '</kbd>').join('<i>+</i>') : '<span class="sc-none">Aucun</span>';
   function render() {
     const body = document.getElementById('shortcutsBody');
     if (!body || !info) return;
     let h = '<div class="pf-note">Touche une ligne, puis appuie sur tes touches. Ça marche même quand SoundVault est en arrière-plan.</div>';
     SC_GROUPS.forEach(g => {
+      const ks = g[1].filter(k => info.defaults && (k in info.defaults));
+      if (!ks.length) return;
       h += '<div class="th-label">' + g[0] + '</div><div class="sc-card">';
-      g[1].forEach(k => {
+      ks.forEach(k => {
         const a = ACTIONS.find(x => x[0] === k), acc = info.shortcuts[k];
         const failed = acc && info.status && info.status[k] === false;
         const cap = capturing === k;
@@ -7220,6 +7226,8 @@ function mmFinish(win) {
     if (a === 'playPause') { if (currentSongId || svRemoteMode()) togglePlay(); }
     else if (a === 'next') nextSong();
     else if (a === 'previous') prevSong();
+    else if (a === 'shuffle') toggleShuffle();
+    else if (a === 'repeat') toggleRepeat();
     else if (a === 'volumeUp' || a === 'volumeDown') {
       const v = Math.max(0, Math.min(100, Math.round(audio.volume * 100) + (a === 'volumeUp' ? 5 : -5)));
       const sl = document.getElementById('volumeSlider'); if (sl) sl.value = v;
