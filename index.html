@@ -4127,7 +4127,7 @@ function svResumeTry() {
   let p = null;
   try { fxResume(); p = audio.play(); } catch (e) { p = null; }
   // Échec (téléphone encore occupé ou son pas autorisé) : on retente un peu plus tard, de plus en plus espacé
-  const retry = () => { if (svResumeWanted) svResumeSchedule(Math.min(30000, 1500 * Math.pow(2, svResumeTries))); };
+  const retry = () => { if (svResumeWanted) svResumeSchedule(document.visibilityState === 'hidden' ? 2000 : Math.min(30000, 1500 * Math.pow(2, svResumeTries))); };
   if (p && p.then) p.then(() => { svResumeStop(); svLastResumeAt = Date.now(); setPlayIcon(true); toast('▶️ Lecture reprise'); }).catch(retry);
   else retry();
 }
@@ -4141,7 +4141,7 @@ audio.addEventListener('pause', () => {
   // Si la musique est recoupée juste après une reprise (appel encore en cours), on espace les essais pour éviter les coupures en boucle
   if (Date.now() - svLastResumeAt < 4000) svFlap = Math.min(4, svFlap + 1);
   svResumeWanted = true; svResumeSince = Date.now(); svResumeTries = 0;
-  svResumeSchedule(Math.min(30000, 1500 * Math.pow(2, svFlap)));
+  svResumeSchedule(document.visibilityState === 'hidden' ? 300 : Math.min(30000, 1500 * Math.pow(2, svFlap)));
 });
 audio.addEventListener('playing', () => { clearTimeout(svFlapT); svFlapT = setTimeout(() => { svFlap = 0; }, 10000); });
 audio.addEventListener('play', () => { svResumeStop(); });
@@ -4173,7 +4173,7 @@ audio.addEventListener('pause', svWakeUpdate);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') svWakeUpdate(); });
 
 function applyPrefs() {
-  try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch (e) {}
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
   audio.defaultPlaybackRate = svPrefs.speed; audio.playbackRate = svPrefs.speed;
   try { audio.preservesPitch = true; } catch (e) {}
   svWakeUpdate();
@@ -4298,7 +4298,7 @@ function fmtDb(db) {
 // la lecture reste 100 % native, exactement comme avant.
 let audioCtx = null, fxGain = null;
 // Sur téléphone, on reste en lecture native : passer par Web Audio peut couper le son alors que la musique avance.
-const SV_IS_PHONE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const SV_IS_PHONE = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer:coarse)').matches) || !!(navigator.userAgentData && navigator.userAgentData.mobile);
 function initAudioFx() {
   if (SV_IS_PHONE) return false;
   if (audioCtx) return true;
@@ -6532,9 +6532,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '4.1';
+const APP_VERSION = '4.2';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Téléphone : correction du son qui se coupait alors que la musique continuait"];
+const APP_NOTES = ["Téléphone : la musique ne s'arrête plus quand l'écran s'éteint"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
