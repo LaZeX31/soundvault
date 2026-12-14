@@ -3842,6 +3842,7 @@ function createPlaylist() {
 
 // ── PLAYER ──
 const audio = document.getElementById('audioEl');
+function svQuiet() { return SV_IS_PHONE && document.visibilityState === 'hidden'; }
 let currentObjectURL = null;
 // Charge le blob audio d'une musique dans le lecteur, en libérant proprement l'URL précédente
 // (évite les fuites mémoire, importantes vu le nombre de musiques manipulées).
@@ -4901,7 +4902,7 @@ audio.addEventListener('timeupdate', () => {
   document.getElementById('progressFill').style.width = pct + '%';
   document.getElementById('timeNow').textContent   = fmt(audio.currentTime);
   document.getElementById('timeTotal').textContent = fmt(audio.duration);
-  if (Math.floor(audio.currentTime) % 5 === 0 && Math.floor(audio.currentTime) > 0) saveState();
+  if (Math.floor(audio.currentTime) % 5 === 0 && Math.floor(audio.currentTime) > 0 && !svQuiet()) saveState();
 });
 document.getElementById('progressBar').addEventListener('click', e => {
   const rect = e.currentTarget.getBoundingClientRect();
@@ -6356,7 +6357,7 @@ if (sb) {
     if (document.visibilityState === 'visible') svSyncPull();
     else if (svStatsDirty) svPushStats();
   });
-  setInterval(() => svSyncPull(), 120000);
+  setInterval(() => { if (!svQuiet()) svSyncPull(); }, 120000);
 }
 
 // ── REPRISE ENTRE APPAREILS (Supabase Realtime « broadcast » + ligne « nowplaying » dans user_sync) ──
@@ -6471,8 +6472,8 @@ audio.addEventListener('pause', () => { svActTouch(); svLiveSendSoon(); svLivePe
 audio.addEventListener('loadedmetadata', () => { svLiveSendSoon(); svLivePersistSoon(); });
 audio.addEventListener('seeked', () => { svLiveSendSoon(); svLivePersistSoon(); });
 setInterval(() => { if (svRemoteMode()) svRemoteProgress(); }, 500);
-setInterval(() => { if (!audio.paused) svLiveSend(); }, 5000);
-setInterval(() => { if (!audio.paused) svLivePersist(); }, 10000);
+setInterval(() => { if (!audio.paused && !svQuiet()) svLiveSend(); }, 5000);
+setInterval(() => { if (!audio.paused && !svQuiet()) svLivePersist(); }, 10000);
 const svLiveLeave = () => { if (svRemoteMode()) return; svActTouch(); svLiveSend({ playing: false, act: Date.now() }); svLivePersist({ playing: false, act: Date.now() }); };
 window.addEventListener('pagehide', svLiveLeave);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && audio.paused) svLivePersist(); });
@@ -6531,7 +6532,7 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '4.0';
+const APP_VERSION = '4.1';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
 const APP_NOTES = ["Téléphone : correction du son qui se coupait alors que la musique continuait"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
@@ -6620,7 +6621,7 @@ setInterval(svRefreshRecapDots, 60000); // si l'appli reste ouverte pendant le c
 setTimeout(checkForUpdate, 3000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
 window.addEventListener('focus', checkForUpdate);
-setInterval(checkForUpdate, 600000);
+setInterval(() => { if (!svQuiet()) checkForUpdate(); }, 600000);
 
 // ── BLIND TEST ──
 const blindAudio = new Audio();
