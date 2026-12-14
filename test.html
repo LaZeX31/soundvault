@@ -4,7 +4,7 @@
 <h2>Test son écran éteint</h2>
 <p>Choisis une musique, lance-la, puis éteins l’écran 1 minute.</p>
 <input type="file" accept="audio/*" id="f">
-<audio id="a" controls style="width:100%;margin-top:20px"></audio>
+<audio id="a" controls loop style="width:100%;margin-top:20px"></audio>
 <script>
 document.getElementById('f').onchange = e => {
   const file = e.target.files[0];
