@@ -4042,7 +4042,7 @@ function toggleShuffle() { shuffleMode = !shuffleMode; shuffleQueues = {}; docum
 function toggleRepeat()  { repeatMode  = !repeatMode;  document.getElementById('btnRepeat').classList.toggle('active', repeatMode); audio.loop = repeatMode; toast(repeatMode ? '🔁 Répétition activée' : 'Répétition désactivée'); saveState(); }
 
 function handleEnded() {
-  if (sleepTimerPending) {
+  if (sleepTimerPending || (sleepTimerEnd && Date.now() >= sleepTimerEnd)) {
     // Le minuteur est arrivé à échéance : on coupe ici, à la fin naturelle de la chanson.
     svMarkUserPause();
     audio.pause();
@@ -4300,11 +4300,12 @@ let audioCtx = null, fxGain = null;
 // Sur téléphone, on reste en lecture native : passer par Web Audio peut couper le son alors que la musique avance.
 const SV_IS_PHONE = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer:coarse)').matches) || !!(navigator.userAgentData && navigator.userAgentData.mobile);
 
-// Téléphone : la musique se met en pause dès que l'écran s'éteint (ou que l'appli passe en arrière-plan).
+// Écran éteint / appli en arrière-plan : la musique continue sans jamais se couper (seul le minuteur l'arrête).
+// On sauvegarde juste la position pour la retrouver au même endroit si le téléphone ferme l'appli.
 document.addEventListener('visibilitychange', () => {
-  if (!SV_IS_PHONE || document.visibilityState !== 'hidden' || audio.paused || audio.ended) return;
-  try { svMarkUserPause(); svResumeStop(); audio.pause(); setPlayIcon(false); } catch (e) {}
+  if (document.visibilityState === 'hidden') { try { saveState(); } catch (e) {} }
 });
+window.addEventListener('pagehide', () => { try { saveState(); } catch (e) {} });
 function initAudioFx() {
   if (SV_IS_PHONE) return false;
   if (audioCtx) return true;
@@ -6538,9 +6539,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '4.4';
+const APP_VERSION = '4.5';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Téléphone : la musique se met en pause quand l'écran s'éteint"];
+const APP_NOTES = ["Téléphone : la musique continue quand l'écran s'éteint (seul le minuteur l'arrête)"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
