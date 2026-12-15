@@ -4300,25 +4300,10 @@ let audioCtx = null, fxGain = null;
 // Sur téléphone, on reste en lecture native : passer par Web Audio peut couper le son alors que la musique avance.
 const SV_IS_PHONE = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer:coarse)').matches) || !!(navigator.userAgentData && navigator.userAgentData.mobile);
 
-// Téléphone : le son peut se couper écran éteint alors que la musique avance. Une pause/lecture le ramène : on la fait nous-mêmes.
-let svKickTs = [];
-function svKick() {
-  if (!SV_IS_PHONE || audio.paused || audio.ended || !audio.src) return;
-  try {
-    svMarkUserPause();
-    const t = audio.currentTime;
-    audio.pause();
-    audio.currentTime = t;
-    const p = audio.play();
-    if (p && p.catch) p.catch(() => {});
-  } catch (e) {}
-}
+// Téléphone : la musique se met en pause dès que l'écran s'éteint (ou que l'appli passe en arrière-plan).
 document.addEventListener('visibilitychange', () => {
-  svKickTs.forEach(clearTimeout); svKickTs = [];
-  if (document.visibilityState === 'hidden') {
-    [800, 2500, 6000, 15000].forEach(ms => svKickTs.push(setTimeout(svKick, ms)));
-    for (let ms = 35000; ms <= 600000; ms += 20000) svKickTs.push(setTimeout(svKick, ms));
-  }
+  if (!SV_IS_PHONE || document.visibilityState !== 'hidden' || audio.paused || audio.ended) return;
+  try { svMarkUserPause(); svResumeStop(); audio.pause(); setPlayIcon(false); } catch (e) {}
 });
 function initAudioFx() {
   if (SV_IS_PHONE) return false;
@@ -6553,9 +6538,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '4.3';
+const APP_VERSION = '4.4';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Android : relance du son écran éteint renforcée (toutes les 20 s)"];
+const APP_NOTES = ["Téléphone : la musique se met en pause quand l'écran s'éteint"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
