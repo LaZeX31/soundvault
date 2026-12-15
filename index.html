@@ -3882,6 +3882,43 @@ function svShowAudioLog() {
     mk('Fermer', () => box.remove()));
   box.append(ta, row); document.body.appendChild(box); ta.scrollTop = ta.scrollHeight;
 }
+// ── LECTEUR DE MAINTIEN (téléphone) ──
+// Écran éteint, Android coupe le son d'une appli en arrière-plan qui n'a plus de lecteur « actif » au moment où
+// une musique en remplace une autre. Ce lecteur silencieux reste en lecture en continu pendant l'écoute,
+// pour que le téléphone continue de considérer l'appli comme un lecteur de musique actif.
+let svKeep = null, svKeepOffT = null;
+function svKeepInit() {
+  if (svKeep) return svKeep;
+  // 30 secondes (Chrome Android ignore les médias très courts) d'un signal de 20 Hz à ~-66 dBFS : inaudible
+  // (les haut-parleurs de téléphone ne reproduisent pas 20 Hz), mais Chrome le compte comme un son « en cours »,
+  // ce qu'un silence numérique parfait ne fait pas.
+  const sr = 8000, n = sr * 30;
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(16 * Math.sin(2 * Math.PI * 20 * i / sr)), true);
+  svKeep = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+  svKeep.loop = true; svKeep.preload = 'auto'; svKeep.volume = 1;
+  ['play', 'pause', 'error'].forEach(e => svKeep.addEventListener(e, () => svLogAdd('maintien:' + e)));
+  return svKeep;
+}
+function svKeepOn() {
+  if (!SV_IS_PHONE) return;
+  clearTimeout(svKeepOffT); svKeepOffT = null;
+  try { const k = svKeepInit(); if (k.paused) { const p = k.play(); if (p && p.catch) p.catch(() => {}); } } catch (e) {}
+}
+function svKeepOffSoon() {
+  if (!svKeep || svKeepOffT) return;
+  svKeepOffT = setTimeout(() => { svKeepOffT = null; if (audio.paused && svKeep) svKeep.pause(); }, 2500);
+}
+audio.addEventListener('play', svKeepOn);
+audio.addEventListener('playing', svKeepOn);
+audio.addEventListener('pause', svKeepOffSoon);
+audio.addEventListener('ended', svKeepOffSoon);
+
 function svQuiet() { return SV_IS_PHONE && document.visibilityState === 'hidden'; }
 let currentObjectURL = null;
 // Charge le blob audio d'une musique dans le lecteur, en libérant proprement l'URL précédente
@@ -4045,7 +4082,11 @@ function setVolume(val) {
 
 function togglePlay() {
   if (svRemoteMode()) { svTakeOver(); return; }
-  if (audio.paused) { fxResume(); audio.play(); setPlayIcon(true); }
+  if (audio.paused) {
+    fxResume(); setPlayIcon(true);
+    const pr = audio.play();
+    if (pr && pr.catch) pr.catch(() => { if (audio.paused) setPlayIcon(false); });
+  }
   else { svMarkUserPause(); audio.pause(); setPlayIcon(false); }
 }
 
@@ -6617,9 +6658,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '4.8';
+const APP_VERSION = '3.9';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Écran éteint : passage à la musique suivante sans coupure de lecture (Android)"];
+const APP_NOTES = ["Écran éteint : lecteur de maintien plus long et détectable par Android, pour que le son ne se perde plus au changement de musique ; raccourcis clavier sécurisés"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
