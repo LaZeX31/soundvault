@@ -3848,13 +3848,39 @@ let currentObjectURL = null;
 // (évite les fuites mémoire, importantes vu le nombre de musiques manipulées).
 function loadAudioSrc(songData) {
   svMarkUserPause();
-  if (currentObjectURL) { URL.revokeObjectURL(currentObjectURL); currentObjectURL = null; }
+  if (currentObjectURL) { const oldUrl = currentObjectURL; setTimeout(() => { try { URL.revokeObjectURL(oldUrl); } catch (e) {} }, 15000); currentObjectURL = null; }
   if (songData instanceof Blob) {
     currentObjectURL = URL.createObjectURL(songData);
     audio.src = currentObjectURL;
   } else {
     audio.src = songData; // rétrocompatibilité avec d'anciennes musiques encore en base64
   }
+}
+
+// Lance la musique et la sécurise quand l'écran est éteint (Android) : réessaie si le téléphone refuse,
+// puis relance doucement la lecture une fois si le son a été perdu au changement de musique.
+let svBgGuardT = [];
+function svStartTrack(sid) {
+  svBgGuardT.forEach(clearTimeout); svBgGuardT = [];
+  const t0 = Date.now();
+  let tries = 0;
+  const go = () => {
+    const pr = audio.play();
+    if (pr && pr.catch) pr.catch(() => {
+      if (currentSongId !== sid || svLastUserPause > t0 || ++tries > 6) return;
+      setTimeout(() => { if (currentSongId === sid && audio.paused && svLastUserPause <= t0) go(); }, 800);
+    });
+  };
+  go();
+  if (document.visibilityState !== 'hidden') return;
+  [1500, 6500].forEach((ms, i) => svBgGuardT.push(setTimeout(() => {
+    if (currentSongId !== sid || audio.paused || audio.ended || svLastUserPause > t0) return;
+    try { audio.muted = false; } catch (e) {}
+    if (i === 1) { // relance douce, une seule fois, au même endroit
+      const t = audio.currentTime;
+      try { svMarkUserPause(); audio.pause(); audio.currentTime = t; fxResume(); const p = audio.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+    }
+  }, ms)));
 }
 
 function playSong(sid, pid) {
@@ -3878,7 +3904,7 @@ function playSong(sid, pid) {
   updateProgressCuts();
   applySongGain(sid);
   fxResume();
-  audio.play();
+  svStartTrack(sid);
   document.getElementById('player').classList.add('visible');
   setPlayIcon(true);
   if (playHistory[playHistory.length - 1] !== sid) { playHistory.push(sid); if (playHistory.length > 50) playHistory.shift(); }
@@ -6539,9 +6565,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '4.5';
+const APP_VERSION = '4.6';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Téléphone : la musique continue quand l'écran s'éteint (seul le minuteur l'arrête)"];
+const APP_NOTES = ["Écran éteint : changement de musique plus fiable (le son ne se perd plus)"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
