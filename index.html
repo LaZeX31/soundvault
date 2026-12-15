@@ -3865,6 +3865,8 @@ function svLogAdd(ev) {
 }
 ['play','playing','pause','ended','emptied','loadstart','loadedmetadata','canplay','waiting','stalled','suspend','error','volumechange','ratechange','abort','seeking'].forEach(e => audio.addEventListener(e, () => svLogAdd(e)));
 document.addEventListener('visibilitychange', () => svLogAdd('visibilite:' + document.visibilityState));
+document.addEventListener('freeze', () => svLogAdd('PAGE GELEE'));
+document.addEventListener('resume', () => svLogAdd('page dégelée'));
 setInterval(() => { if (!audio.paused) svLogAdd('tic'); }, 3000);
 function svShowAudioLog() {
   let box = document.getElementById('svLogBox'); if (box) box.remove();
@@ -3911,15 +3913,6 @@ function svStartTrack(sid) {
     });
   };
   go();
-  if (document.visibilityState !== 'hidden') return;
-  [1500, 6500].forEach((ms, i) => svBgGuardT.push(setTimeout(() => {
-    if (currentSongId !== sid || audio.paused || audio.ended || svLastUserPause > t0) return;
-    try { audio.muted = false; } catch (e) {}
-    if (i === 1) { // relance douce, une seule fois, au même endroit
-      const t = audio.currentTime;
-      try { svMarkUserPause(); audio.pause(); audio.currentTime = t; fxResume(); const p = audio.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
-    }
-  }, ms)));
 }
 
 function playSong(sid, pid) {
@@ -4018,8 +4011,8 @@ function updateMediaPosition() {
 (function initMediaSessionHandlers() {
   if (!('mediaSession' in navigator)) return;
   const set = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch (e) {} };
-  set('play',          () => { if (svRemoteMode()) { svTakeOver(); return; } fxResume(); audio.play(); });
-  set('pause',         () => { svMarkUserPause(); audio.pause(); });
+  set('play',          () => { svLogAdd('MEDIASESSION play'); if (svRemoteMode()) { svTakeOver(); return; } fxResume(); audio.play(); });
+  set('pause',         () => { svLogAdd('MEDIASESSION pause (notif/système)'); svMarkUserPause(); audio.pause(); });
   set('previoustrack', () => { if (svRemoteMode()) return; prevSong(); });
   set('nexttrack',     () => { if (svRemoteMode()) return; nextSong(); });
   set('seekbackward',  d => { audio.currentTime = Math.max(0, audio.currentTime - ((d && d.seekOffset) || 10)); });
@@ -4105,6 +4098,25 @@ function getQueue(pid) {
 
 function toggleShuffle() { shuffleMode = !shuffleMode; shuffleQueues = {}; document.getElementById('btnShuffle').classList.toggle('active', shuffleMode); toast(shuffleMode ? '🔀 Aléatoire activé' : 'Aléatoire désactivé'); saveState(); }
 function toggleRepeat()  { repeatMode  = !repeatMode;  document.getElementById('btnRepeat').classList.toggle('active', repeatMode); audio.loop = repeatMode; toast(repeatMode ? '🔁 Répétition activée' : 'Répétition désactivée'); saveState(); }
+
+let svPreSwitchT = null, svPreSwitchSid = null;
+function svPreSwitchCheck() {
+  if (svPreSwitchT || audio.paused || audio.loop || repeatMode || !currentSongId) return;
+  const d = audio.duration; if (!d || !isFinite(d) || d < 10) return;
+  const rem = d - audio.currentTime;
+  if (rem > 1.5 || rem <= 0.05) return;
+  const sid = currentSongId; svPreSwitchSid = sid;
+  svPreSwitchT = setTimeout(() => {
+    svPreSwitchT = null;
+    if (currentSongId !== sid || audio.paused || audio.loop || repeatMode) return;
+    const r2 = (audio.duration || 0) - audio.currentTime;
+    if (r2 > 0.8) return; // l'utilisateur a bougé dans la barre : on ne fait rien
+    svLogAdd('PASSAGE ANTICIPE (r=' + r2.toFixed(2) + ')');
+    handleEnded();
+  }, Math.max(0, (rem - 0.12) * 1000));
+}
+audio.addEventListener('timeupdate', svPreSwitchCheck);
+setInterval(svPreSwitchCheck, 400);
 
 function handleEnded() {
   svLogAdd('handleEnded');
@@ -6605,9 +6617,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '4.7';
+const APP_VERSION = '4.8';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Nouveau : Journal audio (Réglages des sons) pour diagnostiquer les coupures de son"];
+const APP_NOTES = ["Écran éteint : passage à la musique suivante sans coupure de lecture (Android)"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
