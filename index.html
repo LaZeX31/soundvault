@@ -2632,6 +2632,11 @@ header .btn-icon, header .btn-add { box-shadow: none; }
         <div class="set-txt"><strong>Couper des musiques</strong><span>Retire des passages, ils restent coupés jusqu'à ce que tu les rétablisses</span></div>
         <div class="set-chev">›</div>
       </div>
+      <div class="set-row" onclick="svShowAudioLog()">
+        <div class="set-ico g2" style="font-size:22px;">🧪</div>
+        <div class="set-txt"><strong>Journal audio</strong><span>Pour trouver pourquoi le son se coupe : affiche et copie ce que fait le lecteur</span></div>
+        <div class="set-chev">›</div>
+      </div>
       <div class="set-row danger" onclick="resetAllFx()">
         <div class="set-ico g3">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
@@ -3842,6 +3847,39 @@ function createPlaylist() {
 
 // ── PLAYER ──
 const audio = document.getElementById('audioEl');
+// ── JOURNAL AUDIO (diagnostic) : garde la trace de ce que fait le lecteur, même écran éteint ──
+const svLog = [];
+try { const old = JSON.parse(localStorage.getItem('sv_audiolog') || '[]'); if (old.length) { svLog.push(...old.slice(-120), '--- nouvelle ouverture de l\'appli ---'); } } catch (e) {}
+function svLogAdd(ev) {
+  try {
+    const a = audio, d = new Date();
+    const hh = d.toTimeString().slice(0, 8);
+    svLog.push(hh + ' ' + ev + ' | ' + (document.visibilityState === 'hidden' ? 'ECRAN OFF' : 'ecran on') +
+      ' t=' + (a.currentTime || 0).toFixed(1) + '/' + (isFinite(a.duration) ? a.duration.toFixed(0) : '?') + ' ' + (a.paused ? 'PAUSE' : 'lit') +
+      ' rs' + a.readyState + ' ns' + a.networkState + ' vol' + a.volume.toFixed(2) + (a.muted ? ' MUET' : '') + ' x' + a.playbackRate +
+      (a.error ? ' ERREUR' + a.error.code : '') + (typeof a.webkitAudioDecodedByteCount === 'number' ? ' dec=' + a.webkitAudioDecodedByteCount : '') +
+      (('mediaSession' in navigator) ? ' ms=' + navigator.mediaSession.playbackState : ''));
+    if (svLog.length > 400) svLog.splice(0, svLog.length - 400);
+    localStorage.setItem('sv_audiolog', JSON.stringify(svLog.slice(-150)));
+  } catch (e) {}
+}
+['play','playing','pause','ended','emptied','loadstart','loadedmetadata','canplay','waiting','stalled','suspend','error','volumechange','ratechange','abort','seeking'].forEach(e => audio.addEventListener(e, () => svLogAdd(e)));
+document.addEventListener('visibilitychange', () => svLogAdd('visibilite:' + document.visibilityState));
+setInterval(() => { if (!audio.paused) svLogAdd('tic'); }, 3000);
+function svShowAudioLog() {
+  let box = document.getElementById('svLogBox'); if (box) box.remove();
+  box = document.createElement('div'); box.id = 'svLogBox';
+  box.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.85);display:flex;flex-direction:column;padding:14px;gap:10px;';
+  const ta = document.createElement('textarea'); ta.readOnly = true; ta.value = svLog.join('\n') || 'Journal vide';
+  ta.style.cssText = 'flex:1;width:100%;background:#111;color:#ddd;border:1px solid #444;border-radius:10px;padding:10px;font:11px/1.4 monospace;';
+  const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;';
+  const mk = (t, fn) => { const b = document.createElement('button'); b.textContent = t; b.style.cssText = 'flex:1;padding:12px;border:0;border-radius:10px;font-weight:700;background:#1db954;color:#000;'; b.onclick = fn; return b; };
+  row.append(
+    mk('Copier', () => { ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} if (navigator.clipboard) navigator.clipboard.writeText(ta.value).then(() => toast('📋 Journal copié'), () => toast(ok ? '📋 Journal copié' : '⚠️ Copie impossible')); else toast(ok ? '📋 Journal copié' : '⚠️ Copie impossible'); }),
+    mk('Vider', () => { svLog.length = 0; try { localStorage.removeItem('sv_audiolog'); } catch (e) {} ta.value = 'Journal vide'; }),
+    mk('Fermer', () => box.remove()));
+  box.append(ta, row); document.body.appendChild(box); ta.scrollTop = ta.scrollHeight;
+}
 function svQuiet() { return SV_IS_PHONE && document.visibilityState === 'hidden'; }
 let currentObjectURL = null;
 // Charge le blob audio d'une musique dans le lecteur, en libérant proprement l'URL précédente
@@ -3861,6 +3899,7 @@ function loadAudioSrc(songData) {
 // puis relance doucement la lecture une fois si le son a été perdu au changement de musique.
 let svBgGuardT = [];
 function svStartTrack(sid) {
+  svLogAdd('LANCEMENT musique ' + sid);
   svBgGuardT.forEach(clearTimeout); svBgGuardT = [];
   const t0 = Date.now();
   let tries = 0;
@@ -4068,6 +4107,7 @@ function toggleShuffle() { shuffleMode = !shuffleMode; shuffleQueues = {}; docum
 function toggleRepeat()  { repeatMode  = !repeatMode;  document.getElementById('btnRepeat').classList.toggle('active', repeatMode); audio.loop = repeatMode; toast(repeatMode ? '🔁 Répétition activée' : 'Répétition désactivée'); saveState(); }
 
 function handleEnded() {
+  svLogAdd('handleEnded');
   if (sleepTimerPending || (sleepTimerEnd && Date.now() >= sleepTimerEnd)) {
     // Le minuteur est arrivé à échéance : on coupe ici, à la fin naturelle de la chanson.
     svMarkUserPause();
@@ -4149,7 +4189,7 @@ function svResumeTry() {
   if (!svResumeWanted) return;
   // On abandonne après 5 minutes, si le réglage est coupé, si tu as relancé toi-même ou si un jeu est ouvert
   if (!svPrefs.autoResume || !audio.paused || svGameOpen() || !audio.src || Date.now() - svResumeSince > 300000) { svResumeStop(); return; }
-  svResumeTries++;
+  svResumeTries++; svLogAdd('reprise auto essai ' + svResumeTries);
   let p = null;
   try { fxResume(); p = audio.play(); } catch (e) { p = null; }
   // Échec (téléphone encore occupé ou son pas autorisé) : on retente un peu plus tard, de plus en plus espacé
@@ -6486,7 +6526,7 @@ function svLiveShow(st) {
 function svLiveOnState(st) {
   if (!st || st.dev === SV_DEVICE_ID || !st.title) return;
   // Un autre appareil vient de lancer une musique : on met celui-ci en pause (sans reprise automatique) et on affiche la sienne
-  if (st.playing && !audio.paused) { svMarkUserPause(); svResumeStop(); audio.pause(); toast('⏸ Pause : la musique joue sur ' + st.name); }
+  if (st.playing && !audio.paused) { svLogAdd('PAUSE car autre appareil (' + st.name + ')'); svMarkUserPause(); svResumeStop(); audio.pause(); toast('⏸ Pause : la musique joue sur ' + st.name); }
   if (audio.paused && (st.playing || st.act > svActGet())) svLiveShow(st);
 }
 // Lecture ici : on reprend la musique de l'autre appareil au même endroit
@@ -6565,9 +6605,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '4.6';
+const APP_VERSION = '4.7';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Écran éteint : changement de musique plus fiable (le son ne se perd plus)"];
+const APP_NOTES = ["Nouveau : Journal audio (Réglages des sons) pour diagnostiquer les coupures de son"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
