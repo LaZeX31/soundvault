@@ -3475,6 +3475,25 @@ function svPos(list, sid, pid) {
   return -1;
 }
 
+// Bandeau « Annuler » pendant 6 secondes après un retrait de playlist
+let svUndoT = null;
+function svOfferUndo(undo) {
+  let box = document.getElementById('svUndo');
+  if (!box) {
+    box = document.createElement('div'); box.id = 'svUndo';
+    box.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 12px);z-index:10000;display:flex;align-items:center;gap:14px;padding:10px 10px 10px 16px;border-radius:12px;background:#222;color:#fff;font-size:13px;white-space:nowrap;box-shadow:0 6px 24px rgba(0,0,0,.5);';
+    document.body.appendChild(box);
+  }
+  const b = document.createElement('button');
+  b.textContent = 'Annuler';
+  b.style.cssText = 'border:0;border-radius:8px;padding:8px 14px;font-weight:700;background:#1db954;color:#000;cursor:pointer;';
+  const close = () => { clearTimeout(svUndoT); box.style.display = 'none'; };
+  b.onclick = e => { e.stopPropagation(); close(); undo(); };
+  box.replaceChildren('Retiré de la playlist', b);
+  box.style.display = 'flex';
+  clearTimeout(svUndoT); svUndoT = setTimeout(close, 6000);
+}
+
 function svDropFromQueues(pid, sids) {
   const keep = x => !sids.includes(x);
   if (pid === currentPlaylistId) { manualQueue = manualQueue.filter(keep); forwardStack = forwardStack.filter(keep); }
@@ -3489,6 +3508,7 @@ function removeFromPlaylist(pid, sid) {
   const s = songs.find(x => x.id === sid);
   askConfirm('Retirer de la playlist', 'Retirer "' + (s ? cleanName(s.name) : 'cette musique') + '" de la playlist "' + p.name + '" ?', () => {
     svKeepPlace(p, [sid]);
+    const at = p.songs.indexOf(sid), inManual = manualQueue.indexOf(sid), inForward = forwardStack.indexOf(sid), inShuffle = (shuffleQueues[pid] || []).indexOf(sid);
     p.songs = p.songs.filter(x => x !== sid);
     plMarkRemoved(p, sid); // « pierre tombale » : sans elle, la synchro refusionnait la musique depuis un autre appareil
     safePut('playlists', p, p.name);
@@ -3498,7 +3518,22 @@ function removeFromPlaylist(pid, sid) {
     if (currentUser) pushPlaylistsToCloud();
     openPlaylist(pid);
     if (document.getElementById('queuePanel').classList.contains('open')) renderQueue();
-    toast('Retiré de la playlist');
+    svOfferUndo(() => {
+      const cur = playlists.find(x => x.id === pid);
+      if (!cur || !songs.some(x => x.id === sid) || cur.songs.includes(sid)) return;
+      cur.songs.splice(at < 0 ? cur.songs.length : at, 0, sid);
+      plMarkAdded(cur, sid);
+      safePut('playlists', cur, cur.name);
+      if (inManual >= 0 && !manualQueue.includes(sid)) manualQueue.splice(inManual, 0, sid);
+      if (inForward >= 0 && !forwardStack.includes(sid)) forwardStack.splice(inForward, 0, sid);
+      if (inShuffle >= 0 && shuffleQueues[pid] && !shuffleQueues[pid].includes(sid)) shuffleQueues[pid].splice(inShuffle, 0, sid);
+      saveState();
+      if (currentUser) pushPlaylistsToCloud();
+      renderPlaylists();
+      if (document.querySelector('#btn-delete-pl[data-pid="' + pid + '"]')) openPlaylist(pid);
+      if (document.getElementById('queuePanel').classList.contains('open')) renderQueue();
+      toast('Remis dans la playlist');
+    });
   });
 }
 
@@ -3717,7 +3752,6 @@ function filterUploadSongs(query) {
 // Retire des musiques supprimées des files et de l'historique, et vide le lecteur si l'une d'elles est chargée
 function svForgetSongs(ids) {
   const gone = new Set(ids), keep = x => !gone.has(x);
-  ids.forEach(id => svBoostDrop(id));
   manualQueue = (manualQueue || []).filter(keep);
   for (const k in shuffleQueues) shuffleQueues[k] = shuffleQueues[k].filter(keep);
   playHistory = playHistory.filter(keep);
@@ -3930,40 +3964,8 @@ let currentObjectURL = null;
 const svReady = new Map(), svRendering = new Map(); // clé « id|dB » → copie prête / en préparation
 let svLoadedDb = 0, svSwapT = null;                 // gain déjà inclus dans le fichier chargé
 const svDbOf = id => id ? getFx(id).gainDb : 0;
-// Les copies sont gardées sur l'appareil, dans une base à part
-const svBoostDb = new Promise(ok => {
-  if (!window.indexedDB) return ok(null);
-  const r = indexedDB.open('soundvaultBoost', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('wav');
-  r.onsuccess = () => ok(r.result); r.onerror = () => ok(null);
-});
-const svReq = r => new Promise((ok, ko) => { r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
-const svBoostStore = (db, mode) => db.transaction('wav', mode).objectStore('wav');
-// Au démarrage : on récupère toutes les copies (simples références vers le stockage, pas chargées en mémoire)
-const svBoostLoaded = svBoostDb.then(async db => {
-  if (!db) return;
-  const keys = await svReq(svBoostStore(db, 'readonly').getAllKeys());
-  for (const k of keys) { const b = await svReq(svBoostStore(db, 'readonly').get(k)); if (b) svReady.set(k, b); }
-}).catch(() => {});
-// Supprime les copies d'une musique (sauf « garder »)
-function svBoostDrop(id, keep) {
-  for (const k of [...svReady.keys()]) if (k !== keep && k.startsWith(id + '|')) {
-    svReady.delete(k);
-    svBoostDb.then(db => { if (db) svBoostStore(db, 'readwrite').delete(k); }).catch(() => {});
-  }
-}
-async function svBoostSave(id, key, wav) {
-  svBoostDrop(id, key);
-  try {
-    const db = await svBoostDb;
-    await svReq(svBoostStore(db, 'readwrite').put(wav, key));
-    svReady.set(key, await svReq(svBoostStore(db, 'readonly').get(key)));
-  } catch (e) {
-    // Stockage plein ou indisponible : on garde seulement les 3 dernières copies en mémoire
-    svReady.set(key, wav);
-    while (svReady.size > 3) svReady.delete(svReady.keys().next().value);
-  }
-}
+// Les copies restent seulement en mémoire. On efface celles que la 5.2 avait enregistrées sur l'appareil.
+try { indexedDB.deleteDatabase('soundvaultBoost'); } catch (e) {}
 function svWav(buf) {
   const ch = buf.numberOfChannels, n = buf.length, sr = buf.sampleRate, size = n * ch * 2;
   const out = new ArrayBuffer(44 + size), v = new DataView(out), pcm = new Int16Array(out, 44);
@@ -3984,8 +3986,6 @@ function svRender(id) {
   if (svReady.has(key)) return Promise.resolve(svReady.get(key));
   if (svRendering.has(key)) return svRendering.get(key);
   const job = (async () => {
-    await svBoostLoaded;
-    if (svReady.has(key)) return svReady.get(key);
     const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     const data = s.data instanceof Blob ? s.data : await (await fetch(s.data)).blob();
     const bytes = await data.arrayBuffer();
@@ -3997,7 +3997,8 @@ function svRender(id) {
     lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.12;
     src.connect(gain); gain.connect(lim); lim.connect(off.destination); src.start();
     const wav = svWav(await off.startRendering());
-    await svBoostSave(id, key, wav);
+    svReady.set(key, wav);
+    while (svReady.size > 3) svReady.delete(svReady.keys().next().value);
     return wav;
   })().catch(e => { console.warn('Réglage du son impossible :', e); return null; }).finally(() => svRendering.delete(key));
   svRendering.set(key, job);
@@ -4567,7 +4568,6 @@ function applySongGain(id) {
   if (SV_IS_PHONE) {
     // En attendant la copie réglée, on approche le réglage avec le volume du lecteur
     const db = svDbOf(id);
-    if (id && !db) svBoostDrop(id);
     audio.volume = Math.min(1, svVol * Math.pow(10, (db - svLoadedDb) / 20));
     clearTimeout(svSwapT);
     if (db !== svLoadedDb) svSwapT = setTimeout(svSwapCurrent, 500);
@@ -5145,17 +5145,37 @@ function updateSleepStatus() {
 }
 audio.addEventListener('timeupdate', () => {
   if (!audio.duration) return;
+  if (svSeek !== null) return;
   const pct = (audio.currentTime / audio.duration) * 100;
   document.getElementById('progressFill').style.width = pct + '%';
   document.getElementById('timeNow').textContent   = fmt(audio.currentTime);
   document.getElementById('timeTotal').textContent = fmt(audio.duration);
   if (Math.floor(audio.currentTime) % 5 === 0 && Math.floor(audio.currentTime) > 0 && !svQuiet()) saveState();
 });
-document.getElementById('progressBar').addEventListener('click', e => {
-  if (!isFinite(audio.duration)) return;
-  const rect = e.currentTarget.getBoundingClientRect();
-  audio.currentTime = ((e.clientX - rect.left) / rect.width) * audio.duration;
-});
+// Barre de lecture : appui ou glissement du doigt / de la souris ; la position est appliquée au relâchement
+let svSeek = null; // position visée pendant le glissement (0 à 1)
+(function () {
+  const bar = document.getElementById('progressBar');
+  const show = e => {
+    const r = bar.getBoundingClientRect();
+    svSeek = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    document.getElementById('progressFill').style.width = (svSeek * 100) + '%';
+    document.getElementById('timeNow').textContent = fmt(svSeek * audio.duration);
+  };
+  bar.addEventListener('pointerdown', e => { if (!isFinite(audio.duration)) return; e.preventDefault(); bar.setPointerCapture(e.pointerId); show(e); });
+  bar.addEventListener('pointermove', e => { if (svSeek !== null) show(e); });
+  bar.addEventListener('pointerup', e => {
+    if (svSeek === null) return;
+    show(e);
+    if (isFinite(audio.duration)) audio.currentTime = svSeek * audio.duration;
+    svSeek = null;
+  });
+  bar.addEventListener('pointercancel', () => { svSeek = null; });
+  // La barre est fine : zone tactile agrandie, et le doigt ne fait pas défiler la page
+  const st = document.createElement('style');
+  st.textContent = '#progressBar{touch-action:none}#progressBar::before{content:"";position:absolute;left:0;right:0;top:-10px;bottom:-10px}';
+  document.head.appendChild(st);
+})();
 
 function fmt(s) { const m = Math.floor(s/60), sec = Math.floor(s%60); return m + ':' + (sec<10?'0':'') + sec; }
 
@@ -6788,7 +6808,7 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '5.2';
+const APP_VERSION = '5.3';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
 const APP_NOTES = ["Écran éteint : lecteur de maintien plus long et détectable par Android, pour que le son ne se perde plus au changement de musique ; raccourcis clavier sécurisés"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
