@@ -2457,7 +2457,7 @@ header .btn-icon, header .btn-add { box-shadow: none; }
         <div class="set-ico g2">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
         </div>
-        <div class="set-txt"><strong>Paramètres</strong><span>Vitesse de lecture, synchronisation, compte</span></div>
+        <div class="set-txt"><strong>Paramètres</strong><span>Synchronisation, compte</span></div>
         <div class="set-chev">›</div>
       </div>
     </div>
@@ -2736,6 +2736,7 @@ function fisherYatesShuffle(arr) {
   return a;
 }
 let manualQueue = [];
+let svAnchor = null;           // place du son en cours quand on l'a retiré de la playlist écoutée
 let svVol = 1;              // volume choisi avec le curseur (0 à 1), avant le réglage propre à chaque musique
 let playHistory = [];
 let forwardStack = [];      // sons dont on est revenu avec « précédent » : « suivant » les rejoue dans l'ordre
@@ -2752,7 +2753,7 @@ function saveState() {
   try {
     localStorage.setItem('sv_state', JSON.stringify({
       currentSongId, currentPlaylistId, shuffleMode, repeatMode,
-      manualQueue, playHistory, shuffleQueues,
+      manualQueue, playHistory, shuffleQueues, forwardStack, svAnchor,
       volume: svVol,
       currentTime: audio ? audio.currentTime : 0,
     }));
@@ -2782,6 +2783,8 @@ function restoreState() {
     }
     if (s.repeatMode)  { repeatMode  = true; audio.loop = true; document.getElementById('btnRepeat').classList.add('active'); }
     if (s.playHistory) playHistory = s.playHistory;
+    if (Array.isArray(s.forwardStack)) forwardStack = s.forwardStack;
+    if (s.svAnchor) svAnchor = s.svAnchor;
     if (s.manualQueue) manualQueue = s.manualQueue;
     if (s.currentSongId) {
       const song = songs.find(x => x.id === s.currentSongId);
@@ -3459,6 +3462,19 @@ function plMaxMap(a, b) {
 }
 
 // Des musiques retirées d'une playlist sortent aussi de ses files d'attente
+function svKeepPlace(p, sids) {
+  if (p.id !== currentPlaylistId || !sids.includes(currentSongId)) return;
+  const list = [...new Set(p.songs)], i = list.indexOf(currentSongId);
+  if (i >= 0) svAnchor = { pid: p.id, sid: currentSongId, before: list.slice(0, i) };
+}
+// Position du son en cours ; s'il a été retiré, celle du dernier son qui le précédait
+function svPos(list, sid, pid) {
+  const i = list.indexOf(sid);
+  if (i >= 0 || !svAnchor || svAnchor.sid !== sid || svAnchor.pid !== pid) return i;
+  for (let k = svAnchor.before.length - 1; k >= 0; k--) { const j = list.indexOf(svAnchor.before[k]); if (j >= 0) return j; }
+  return -1;
+}
+
 function svDropFromQueues(pid, sids) {
   const keep = x => !sids.includes(x);
   if (pid === currentPlaylistId) { manualQueue = manualQueue.filter(keep); forwardStack = forwardStack.filter(keep); }
@@ -3472,6 +3488,7 @@ function removeFromPlaylist(pid, sid) {
   if (!p) return;
   const s = songs.find(x => x.id === sid);
   askConfirm('Retirer de la playlist', 'Retirer "' + (s ? cleanName(s.name) : 'cette musique') + '" de la playlist "' + p.name + '" ?', () => {
+    svKeepPlace(p, [sid]);
     p.songs = p.songs.filter(x => x !== sid);
     plMarkRemoved(p, sid); // « pierre tombale » : sans elle, la synchro refusionnait la musique depuis un autre appareil
     safePut('playlists', p, p.name);
@@ -3700,6 +3717,7 @@ function filterUploadSongs(query) {
 // Retire des musiques supprimées des files et de l'historique, et vide le lecteur si l'une d'elles est chargée
 function svForgetSongs(ids) {
   const gone = new Set(ids), keep = x => !gone.has(x);
+  ids.forEach(id => svBoostDrop(id));
   manualQueue = (manualQueue || []).filter(keep);
   for (const k in shuffleQueues) shuffleQueues[k] = shuffleQueues[k].filter(keep);
   playHistory = playHistory.filter(keep);
@@ -3833,6 +3851,7 @@ function confirmAdd() {
       pendingSongs.forEach(sid => { if (!p.songs.includes(sid)) p.songs.push(sid); plMarkAdded(p, sid); }); // pas de doublons
     } else {
       pendingSongs.forEach(sid => { if (p.songs.includes(sid)) plMarkRemoved(p, sid); });
+      svKeepPlace(p, pendingSongs);
       p.songs = p.songs.filter(x => !pendingSongs.includes(x));
       svDropFromQueues(pid, pendingSongs);
     }
@@ -3911,6 +3930,40 @@ let currentObjectURL = null;
 const svReady = new Map(), svRendering = new Map(); // clé « id|dB » → copie prête / en préparation
 let svLoadedDb = 0, svSwapT = null;                 // gain déjà inclus dans le fichier chargé
 const svDbOf = id => id ? getFx(id).gainDb : 0;
+// Les copies sont gardées sur l'appareil, dans une base à part
+const svBoostDb = new Promise(ok => {
+  if (!window.indexedDB) return ok(null);
+  const r = indexedDB.open('soundvaultBoost', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('wav');
+  r.onsuccess = () => ok(r.result); r.onerror = () => ok(null);
+});
+const svReq = r => new Promise((ok, ko) => { r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+const svBoostStore = (db, mode) => db.transaction('wav', mode).objectStore('wav');
+// Au démarrage : on récupère toutes les copies (simples références vers le stockage, pas chargées en mémoire)
+const svBoostLoaded = svBoostDb.then(async db => {
+  if (!db) return;
+  const keys = await svReq(svBoostStore(db, 'readonly').getAllKeys());
+  for (const k of keys) { const b = await svReq(svBoostStore(db, 'readonly').get(k)); if (b) svReady.set(k, b); }
+}).catch(() => {});
+// Supprime les copies d'une musique (sauf « garder »)
+function svBoostDrop(id, keep) {
+  for (const k of [...svReady.keys()]) if (k !== keep && k.startsWith(id + '|')) {
+    svReady.delete(k);
+    svBoostDb.then(db => { if (db) svBoostStore(db, 'readwrite').delete(k); }).catch(() => {});
+  }
+}
+async function svBoostSave(id, key, wav) {
+  svBoostDrop(id, key);
+  try {
+    const db = await svBoostDb;
+    await svReq(svBoostStore(db, 'readwrite').put(wav, key));
+    svReady.set(key, await svReq(svBoostStore(db, 'readonly').get(key)));
+  } catch (e) {
+    // Stockage plein ou indisponible : on garde seulement les 3 dernières copies en mémoire
+    svReady.set(key, wav);
+    while (svReady.size > 3) svReady.delete(svReady.keys().next().value);
+  }
+}
 function svWav(buf) {
   const ch = buf.numberOfChannels, n = buf.length, sr = buf.sampleRate, size = n * ch * 2;
   const out = new ArrayBuffer(44 + size), v = new DataView(out), pcm = new Int16Array(out, 44);
@@ -3931,6 +3984,8 @@ function svRender(id) {
   if (svReady.has(key)) return Promise.resolve(svReady.get(key));
   if (svRendering.has(key)) return svRendering.get(key);
   const job = (async () => {
+    await svBoostLoaded;
+    if (svReady.has(key)) return svReady.get(key);
     const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     const data = s.data instanceof Blob ? s.data : await (await fetch(s.data)).blob();
     const bytes = await data.arrayBuffer();
@@ -3942,8 +3997,7 @@ function svRender(id) {
     lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.12;
     src.connect(gain); gain.connect(lim); lim.connect(off.destination); src.start();
     const wav = svWav(await off.startRendering());
-    svReady.set(key, wav);
-    while (svReady.size > 3) svReady.delete(svReady.keys().next().value);
+    await svBoostSave(id, key, wav);
     return wav;
   })().catch(e => { console.warn('Réglage du son impossible :', e); return null; }).finally(() => svRendering.delete(key));
   svRendering.set(key, job);
@@ -4157,7 +4211,7 @@ function nextSong() {
   if (forwardStack.length) { navKeepForward = true; playSong(forwardStack.shift(), currentPlaylistId); return; }
   const list = getQueue();
   if (!list.length) return;
-  const idx = list.indexOf(currentSongId);
+  const idx = svPos(list, currentSongId, currentPlaylistId);
   let next;
   const qKey = currentPlaylistId || 'all';
   if (shuffleQueues[qKey] && shuffleQueues[qKey].length) {
@@ -4186,10 +4240,10 @@ function prevSong() {
   }
   const list = getQueue();
   if (!list.length) return;
-  const idx = list.indexOf(currentSongId);
+  const here = list.indexOf(currentSongId), pos = svPos(list, currentSongId, currentPlaylistId);
   queueLeftSong();
   navKeepForward = true;
-  playSong(list[(idx - 1 + list.length) % list.length], currentPlaylistId);
+  playSong(list[here >= 0 ? (here - 1 + list.length) % list.length : Math.max(pos, 0)], currentPlaylistId);
 }
 
 function getQueue(pid) {
@@ -4247,7 +4301,7 @@ const SVG_PLAY_SM  = '<svg viewBox="0 0 24 24" width="15" height="15" fill="curr
 const SVG_PAUSE_SM = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><rect x="6" y="5" width="4.5" height="14" rx="1.5"/><rect x="13.5" y="5" width="4.5" height="14" rx="1.5"/></svg>';
 
 // ── PARAMÈTRES (enregistrés sur cet appareil) ──
-const SV_PREFS_DEF = { speed: 1, syncAuto: true, dlAuto: true, autoResume: true, shortcuts: null };
+const SV_PREFS_DEF = { syncAuto: true, dlAuto: true, autoResume: true, shortcuts: null };
 let svPrefs = Object.assign({}, SV_PREFS_DEF);
 try { Object.assign(svPrefs, JSON.parse(localStorage.getItem('sv_prefs') || '{}') || {}); } catch (e) {}
 function savePrefs() { try { localStorage.setItem('sv_prefs', JSON.stringify(svPrefs)); } catch (e) {} }
@@ -4255,7 +4309,7 @@ function savePrefs() { try { localStorage.setItem('sv_prefs', JSON.stringify(svP
 try { if (!localStorage.getItem('sv_dl_mig29')) { svPrefs.dlAuto = true; localStorage.setItem('sv_dl_mig29', '1'); savePrefs(); } } catch (e) {}
 // Réglages identiques sur tous tes appareils (même compte) : stockés dans le cloud avec les réglages par musique.
 // Les plus récents l'emportent.
-const SV_SYNC_PREFS = ['speed', 'syncAuto', 'dlAuto', 'autoResume', 'shortcuts'];
+const SV_SYNC_PREFS = ['syncAuto', 'dlAuto', 'autoResume', 'shortcuts'];
 let svPrefsT = parseInt(localStorage.getItem('sv_prefs_t') || '0', 10) || 0;
 let svCloudPrefsSeen = null;
 function svPrefsPayload() {
@@ -4269,7 +4323,6 @@ function svMergePrefsFromCloud(cloudFx) {
   svCloudPrefsSeen = c;
   if ((c.t || 0) <= svPrefsT) return false;
   let changed = false;
-  if (typeof c.speed === 'number' && c.speed >= 0.25 && c.speed <= 4 && c.speed !== svPrefs.speed) { svPrefs.speed = c.speed; changed = true; }
   if (typeof c.syncAuto === 'boolean' && c.syncAuto !== svPrefs.syncAuto) { svPrefs.syncAuto = c.syncAuto; changed = true; }
   if (typeof c.dlAuto === 'boolean' && c.dlAuto !== svPrefs.dlAuto) { svPrefs.dlAuto = c.dlAuto; changed = true; }
   if (typeof c.autoResume === 'boolean' && c.autoResume !== svPrefs.autoResume) { svPrefs.autoResume = c.autoResume; changed = true; }
@@ -4352,8 +4405,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 function applyPrefs() {
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
-  audio.defaultPlaybackRate = svPrefs.speed; audio.playbackRate = svPrefs.speed;
-  try { audio.preservesPitch = true; } catch (e) {}
+  audio.defaultPlaybackRate = audio.playbackRate = 1;
   svWakeUpdate();
   if (typeof window.svDesktopApply === 'function') window.svDesktopApply(); // appli Windows : envoie les raccourcis du compte au .exe
 }
@@ -4380,11 +4432,9 @@ function setPref(k, v) {
 function togglePref(k) { setPref(k, !svPrefs[k]); if (k === 'dlAuto' && svPrefs.dlAuto && currentUser) syncFromCloud({ silent: true }); /* réglage activé : on récupère tout de suite les musiques manquantes */ }
 function renderPrefs() {
   const sw = (k, ico, g, title, sub) => `<div class="set-row" onclick="togglePref('${k}')"><div class="set-ico ${g}" style="font-size:22px;">${ico}</div><div class="set-txt"><strong>${title}</strong><span>${sub}</span></div><div class="pf-sw ${svPrefs[k] ? 'on' : ''}"></div></div>`;
-  const speeds = [0.75, 1, 1.25, 1.5, 2];
   let h = '<div class="th-label">Apparence</div>';
   h += '<div class="set-row" onclick="openTheme()"><div class="set-ico g2" style="font-size:22px;">🎨</div><div class="set-txt"><strong>Thème</strong><span>Couleur et fond (sombre, noir pur ou clair)</span></div><div class="set-chev">›</div></div>';
   h += '<div class="th-label" style="margin-top:14px;">Lecture</div>';
-  h += `<div class="set-row pf-static"><div class="set-ico g2" style="font-size:22px;">⏩</div><div class="set-txt"><strong>Vitesse de lecture</strong><span>Accélère ou ralentit toutes les musiques</span><div class="pf-chips">${speeds.map(v => `<div class="pf-chip ${svPrefs.speed === v ? 'on' : ''}" onclick="setPref('speed', ${v})">${String(v).replace('.', ',')}×</div>`).join('')}</div></div></div>`;
   h += sw('autoResume', '▶️', 'g2', 'Reprise automatique', 'Relance la musique toute seule quand le téléphone la met en pause (appel, notification, autre appli). Rien ne repart si tu mets pause toi-même');
   h += '<div class="th-label" style="margin-top:14px;">Synchronisation</div>';
   h += sw('syncAuto', '🔄', 'g4', 'Synchro automatique', 'Vérifie le cloud à l\'ouverture et quand tu reviens sur l\'appli. Désactivée : seulement quand tu appuies sur « Resynchroniser »');
@@ -4517,6 +4567,7 @@ function applySongGain(id) {
   if (SV_IS_PHONE) {
     // En attendant la copie réglée, on approche le réglage avec le volume du lecteur
     const db = svDbOf(id);
+    if (id && !db) svBoostDrop(id);
     audio.volume = Math.min(1, svVol * Math.pow(10, (db - svLoadedDb) / 20));
     clearTimeout(svSwapT);
     if (db !== svLoadedDb) svSwapT = setTimeout(svSwapCurrent, 500);
@@ -5154,7 +5205,7 @@ function svQCtx() {
 // « À venir » : d'abord les sons quittés avec « précédent », puis la suite normale
 function svUpcoming(sid, pid) {
   const list = getQueue(pid), sq = shuffleQueues[pid || 'all'] || [];
-  const rest = sq.length ? sq : list.slice(list.indexOf(sid) + 1);
+  const rest = sq.length ? sq : list.slice(svPos(list, sid, pid) + 1);
   return forwardStack.concat(rest.filter(x => !forwardStack.includes(x)));
 }
 
@@ -6688,7 +6739,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // La playlist écoutée voyage avec la ligne « nowplaying » (reprise) : en mode reprise, la file affichée est celle de la playlist de l'autre appareil.
 function svQueueTs() { try { return parseInt(localStorage.getItem('sv_queue_ts') || '0', 10) || 0; } catch (e) { return 0; } }
 function svQueueSetTs(t) { try { localStorage.setItem('sv_queue_ts', String(t)); } catch (e) {} }
-function svQueueSnapshot() { return { q: manualQueue || [], h: playHistory || [], sq: shuffleQueues || {}, sh: !!shuffleMode }; }
+function svQueueSnapshot() { return { q: manualQueue || [], h: playHistory || [], sq: shuffleQueues || {}, f: forwardStack, sh: !!shuffleMode }; }
 function svQueueSig() { return JSON.stringify(svQueueSnapshot()); }
 function svQueueMaybePush() {
   const sig = svQueueSig();
@@ -6713,6 +6764,7 @@ function svQueueApply(d) {
   const sq = {};
   for (const k in (d.sq || {})) if (Array.isArray(d.sq[k])) sq[k] = d.sq[k].slice();
   shuffleQueues = sq;
+  forwardStack = Array.isArray(d.f) ? d.f.slice() : [];
   if (!!d.sh !== shuffleMode) { shuffleMode = !!d.sh; const b = document.getElementById('btnShuffle'); if (b) b.classList.toggle('active', shuffleMode); }
   svQueueSetTs(d.ts);
   svQueueLastSig = svQueueSig(); // ce qu'on vient de recevoir ne repart pas dans le cloud
@@ -6736,7 +6788,7 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '5.1';
+const APP_VERSION = '5.2';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
 const APP_NOTES = ["Écran éteint : lecteur de maintien plus long et détectable par Android, pour que le son ne se perde plus au changement de musique ; raccourcis clavier sécurisés"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
