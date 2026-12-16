@@ -2632,11 +2632,6 @@ header .btn-icon, header .btn-add { box-shadow: none; }
         <div class="set-txt"><strong>Couper des musiques</strong><span>Retire des passages, ils restent coupés jusqu'à ce que tu les rétablisses</span></div>
         <div class="set-chev">›</div>
       </div>
-      <div class="set-row" onclick="svShowAudioLog()">
-        <div class="set-ico g2" style="font-size:22px;">🧪</div>
-        <div class="set-txt"><strong>Journal audio</strong><span>Pour trouver pourquoi le son se coupe : affiche et copie ce que fait le lecteur</span></div>
-        <div class="set-chev">›</div>
-      </div>
       <div class="set-row danger" onclick="resetAllFx()">
         <div class="set-ico g3">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
@@ -2741,6 +2736,7 @@ function fisherYatesShuffle(arr) {
   return a;
 }
 let manualQueue = [];
+let svVol = 1;              // volume choisi avec le curseur (0 à 1), avant le réglage propre à chaque musique
 let playHistory = [];
 let forwardStack = [];      // sons dont on est revenu avec « précédent » : « suivant » les rejoue dans l'ordre
 let navKeepForward = false; // vrai quand le changement vient de précédent/suivant (sinon on repart de zéro)
@@ -2757,7 +2753,7 @@ function saveState() {
     localStorage.setItem('sv_state', JSON.stringify({
       currentSongId, currentPlaylistId, shuffleMode, repeatMode,
       manualQueue, playHistory, shuffleQueues,
-      volume: audio ? audio.volume : 1,
+      volume: svVol,
       currentTime: audio ? audio.currentTime : 0,
     }));
   } catch(e) {}
@@ -2770,7 +2766,7 @@ function restoreState() {
     if (!raw) return;
     const s = JSON.parse(raw);
     if (s.volume !== undefined) {
-      audio.volume = s.volume;
+      svVol = audio.volume = s.volume;
       const sl = document.getElementById('volumeSlider');
       if (sl) sl.value = Math.round(s.volume * 100);
       const vn = document.getElementById('volumeNum'); if (vn) vn.value = Math.round(s.volume * 100);
@@ -3338,7 +3334,7 @@ function confirmDelete() {
   if (!id) return;
   document.getElementById('confirm-delete-pl').style.display = 'none';
   store('playlists','readwrite').delete(id);
-  if (currentPlaylistId === id) { currentPlaylistId = null; currentSongId = null; }
+  if (currentPlaylistId === id) { currentPlaylistId = null; document.getElementById('player-playlist').textContent = 'Toutes les musiques'; }
   playlists = playlists.filter(p => p.id !== id);
   renderPlaylists();
   toast('🗑 Playlist supprimée');
@@ -3462,6 +3458,15 @@ function plMaxMap(a, b) {
   return out;
 }
 
+// Des musiques retirées d'une playlist sortent aussi de ses files d'attente
+function svDropFromQueues(pid, sids) {
+  const keep = x => !sids.includes(x);
+  if (pid === currentPlaylistId) { manualQueue = manualQueue.filter(keep); forwardStack = forwardStack.filter(keep); }
+  if (shuffleQueues[pid]) shuffleQueues[pid] = shuffleQueues[pid].filter(keep);
+  saveState();
+  if (document.getElementById('queuePanel').classList.contains('open')) renderQueue();
+}
+
 function removeFromPlaylist(pid, sid) {
   const p = playlists.find(x => x.id === pid);
   if (!p) return;
@@ -3472,9 +3477,7 @@ function removeFromPlaylist(pid, sid) {
     safePut('playlists', p, p.name);
     // On retire aussi la musique de la file d'attente (manuelle + mélangée) de cette playlist,
     // sinon elle peut encore ressortir en "à venir" alors qu'elle n'est plus dans la playlist.
-    manualQueue = manualQueue.filter(x => x !== sid);
-    if (shuffleQueues[pid]) shuffleQueues[pid] = shuffleQueues[pid].filter(x => x !== sid);
-    saveState();
+    svDropFromQueues(pid, [sid]);
     if (currentUser) pushPlaylistsToCloud();
     openPlaylist(pid);
     if (document.getElementById('queuePanel').classList.contains('open')) renderQueue();
@@ -3593,9 +3596,9 @@ function bulkDelete() {
       songs = songs.filter(s => s.id !== id);
       playlists.forEach(p => { p.songs = p.songs.filter(x => x !== id); safePut('playlists', p, p.name); });
       if (songFx[id]) { delete songFx[id]; saveSongFx(); }
-      if (currentSongId === id) currentSongId = null;
       if (currentUser) deleteSongFromCloud(id);
     });
+    svForgetSongs(ids);
     if (currentUser) pushPlaylistsToCloud();
     toast(ids.length + ' musique(s) supprimée(s)');
     toggleSelectMode();
@@ -3694,6 +3697,23 @@ function filterUploadSongs(query) {
 }
 
 // Télécharge le fichier audio d'une musique sur l'appareil
+// Retire des musiques supprimées des files et de l'historique, et vide le lecteur si l'une d'elles est chargée
+function svForgetSongs(ids) {
+  const gone = new Set(ids), keep = x => !gone.has(x);
+  manualQueue = (manualQueue || []).filter(keep);
+  for (const k in shuffleQueues) shuffleQueues[k] = shuffleQueues[k].filter(keep);
+  playHistory = playHistory.filter(keep);
+  forwardStack = forwardStack.filter(keep);
+  if (gone.has(currentSongId)) {
+    svMarkUserPause(); svResumeStop(); audio.pause();
+    audio.removeAttribute('src'); audio.load();
+    currentSongId = null; currentCuts = [];
+    document.getElementById('player').classList.remove('visible');
+  }
+  saveState();
+  if (document.getElementById('queuePanel').classList.contains('open')) renderQueue();
+}
+
 function downloadSong(id) {
   const s = songs.find(x => x.id === id);
   if (!s) return;
@@ -3721,12 +3741,7 @@ function deleteSong(id) {
     songs = songs.filter(s => s.id !== id);
     playlists.forEach(p => { p.songs = p.songs.filter(x => x !== id); safePut('playlists', p, p.name); });
     if (songFx[id]) { delete songFx[id]; saveSongFx(); }
-    // On nettoie aussi la musique de toutes les files (manuelle + mélangées de chaque playlist) et de l'historique.
-    manualQueue = manualQueue.filter(x => x !== id);
-    for (const key in shuffleQueues) shuffleQueues[key] = shuffleQueues[key].filter(x => x !== id);
-    playHistory = playHistory.filter(x => x !== id);
-    saveState();
-    if (currentSongId === id) currentSongId = null;
+    svForgetSongs([id]);
     renderSongs(); renderUploadSongs(); renderPlaylists();
     if (document.getElementById('queuePanel').classList.contains('open')) renderQueue();
     toast('Musique supprimée');
@@ -3819,6 +3834,7 @@ function confirmAdd() {
     } else {
       pendingSongs.forEach(sid => { if (p.songs.includes(sid)) plMarkRemoved(p, sid); });
       p.songs = p.songs.filter(x => !pendingSongs.includes(x));
+      svDropFromQueues(pid, pendingSongs);
     }
     safePut('playlists', p, p.name);
   });
@@ -3848,40 +3864,7 @@ function createPlaylist() {
 // ── PLAYER ──
 const audio = document.getElementById('audioEl');
 // ── JOURNAL AUDIO (diagnostic) : garde la trace de ce que fait le lecteur, même écran éteint ──
-const svLog = [];
-try { const old = JSON.parse(localStorage.getItem('sv_audiolog') || '[]'); if (old.length) { svLog.push(...old.slice(-120), '--- nouvelle ouverture de l\'appli ---'); } } catch (e) {}
-function svLogAdd(ev) {
-  try {
-    const a = audio, d = new Date();
-    const hh = d.toTimeString().slice(0, 8);
-    svLog.push(hh + ' ' + ev + ' | ' + (document.visibilityState === 'hidden' ? 'ECRAN OFF' : 'ecran on') +
-      ' t=' + (a.currentTime || 0).toFixed(1) + '/' + (isFinite(a.duration) ? a.duration.toFixed(0) : '?') + ' ' + (a.paused ? 'PAUSE' : 'lit') +
-      ' rs' + a.readyState + ' ns' + a.networkState + ' vol' + a.volume.toFixed(2) + (a.muted ? ' MUET' : '') + ' x' + a.playbackRate +
-      (a.error ? ' ERREUR' + a.error.code : '') + (typeof a.webkitAudioDecodedByteCount === 'number' ? ' dec=' + a.webkitAudioDecodedByteCount : '') +
-      (('mediaSession' in navigator) ? ' ms=' + navigator.mediaSession.playbackState : ''));
-    if (svLog.length > 400) svLog.splice(0, svLog.length - 400);
-    localStorage.setItem('sv_audiolog', JSON.stringify(svLog.slice(-150)));
-  } catch (e) {}
-}
-['play','playing','pause','ended','emptied','loadstart','loadedmetadata','canplay','waiting','stalled','suspend','error','volumechange','ratechange','abort','seeking'].forEach(e => audio.addEventListener(e, () => svLogAdd(e)));
-document.addEventListener('visibilitychange', () => svLogAdd('visibilite:' + document.visibilityState));
-document.addEventListener('freeze', () => svLogAdd('PAGE GELEE'));
-document.addEventListener('resume', () => svLogAdd('page dégelée'));
-setInterval(() => { if (!audio.paused) svLogAdd('tic'); }, 3000);
-function svShowAudioLog() {
-  let box = document.getElementById('svLogBox'); if (box) box.remove();
-  box = document.createElement('div'); box.id = 'svLogBox';
-  box.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.85);display:flex;flex-direction:column;padding:14px;gap:10px;';
-  const ta = document.createElement('textarea'); ta.readOnly = true; ta.value = svLog.join('\n') || 'Journal vide';
-  ta.style.cssText = 'flex:1;width:100%;background:#111;color:#ddd;border:1px solid #444;border-radius:10px;padding:10px;font:11px/1.4 monospace;';
-  const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;';
-  const mk = (t, fn) => { const b = document.createElement('button'); b.textContent = t; b.style.cssText = 'flex:1;padding:12px;border:0;border-radius:10px;font-weight:700;background:#1db954;color:#000;'; b.onclick = fn; return b; };
-  row.append(
-    mk('Copier', () => { ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} if (navigator.clipboard) navigator.clipboard.writeText(ta.value).then(() => toast('📋 Journal copié'), () => toast(ok ? '📋 Journal copié' : '⚠️ Copie impossible')); else toast(ok ? '📋 Journal copié' : '⚠️ Copie impossible'); }),
-    mk('Vider', () => { svLog.length = 0; try { localStorage.removeItem('sv_audiolog'); } catch (e) {} ta.value = 'Journal vide'; }),
-    mk('Fermer', () => box.remove()));
-  box.append(ta, row); document.body.appendChild(box); ta.scrollTop = ta.scrollHeight;
-}
+try { localStorage.removeItem('sv_audiolog'); } catch (e) {}
 // ── LECTEUR DE MAINTIEN (téléphone) ──
 // Écran éteint, Android coupe le son d'une appli en arrière-plan qui n'a plus de lecteur « actif » au moment où
 // une musique en remplace une autre. Ce lecteur silencieux reste en lecture en continu pendant l'écoute,
@@ -3902,7 +3885,6 @@ function svKeepInit() {
   for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(16 * Math.sin(2 * Math.PI * 20 * i / sr)), true);
   svKeep = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
   svKeep.loop = true; svKeep.preload = 'auto'; svKeep.volume = 1;
-  ['play', 'pause', 'error'].forEach(e => svKeep.addEventListener(e, () => svLogAdd('maintien:' + e)));
   return svKeep;
 }
 function svKeepOn() {
@@ -3923,9 +3905,88 @@ function svQuiet() { return SV_IS_PHONE && document.visibilityState === 'hidden'
 let currentObjectURL = null;
 // Charge le blob audio d'une musique dans le lecteur, en libérant proprement l'URL précédente
 // (évite les fuites mémoire, importantes vu le nombre de musiques manipulées).
+// ── VOLUME PAR MUSIQUE SUR TÉLÉPHONE ──
+// Même gain et même limiteur que sur PC, mais appliqués à l'avance à une copie du fichier : la lecture reste
+// un lecteur audio simple (pas de Web Audio en direct, qui coupe le son écran éteint).
+const svReady = new Map(), svRendering = new Map(); // clé « id|dB » → copie prête / en préparation
+let svLoadedDb = 0, svSwapT = null;                 // gain déjà inclus dans le fichier chargé
+const svDbOf = id => id ? getFx(id).gainDb : 0;
+function svWav(buf) {
+  const ch = buf.numberOfChannels, n = buf.length, sr = buf.sampleRate, size = n * ch * 2;
+  const out = new ArrayBuffer(44 + size), v = new DataView(out), pcm = new Int16Array(out, 44);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + size, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * ch * 2, true); v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, size, true);
+  for (let c = 0; c < ch; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < n; i++) pcm[i * ch + c] = Math.max(-1, Math.min(1, d[i])) * 32767;
+  }
+  return new Blob([out], { type: 'audio/wav' });
+}
+function svRender(id) {
+  const db = svDbOf(id), key = id + '|' + db, s = songs.find(x => x.id === id);
+  if (!db || !s) return Promise.resolve(null);
+  if (svReady.has(key)) return Promise.resolve(svReady.get(key));
+  if (svRendering.has(key)) return svRendering.get(key);
+  const job = (async () => {
+    const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const data = s.data instanceof Blob ? s.data : await (await fetch(s.data)).blob();
+    const bytes = await data.arrayBuffer();
+    const buf = await new Promise((ok, ko) => { const p = new OC(2, 1, 44100).decodeAudioData(bytes, ok, ko); if (p) p.catch(ko); });
+    if (buf.duration > 900) return null; // plus de 15 min : trop lourd pour la mémoire du téléphone
+    const off = new OC(buf.numberOfChannels, buf.length, buf.sampleRate);
+    const src = off.createBufferSource(), gain = off.createGain(), lim = off.createDynamicsCompressor();
+    src.buffer = buf; gain.gain.value = Math.pow(10, db / 20);
+    lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.12;
+    src.connect(gain); gain.connect(lim); lim.connect(off.destination); src.start();
+    const wav = svWav(await off.startRendering());
+    svReady.set(key, wav);
+    while (svReady.size > 3) svReady.delete(svReady.keys().next().value);
+    return wav;
+  })().catch(e => { console.warn('Réglage du son impossible :', e); return null; }).finally(() => svRendering.delete(key));
+  svRendering.set(key, job);
+  return job;
+}
+// Remplace le fichier en cours par sa version réglée, à la même position (jamais écran éteint)
+function svSwapCurrent() {
+  const id = currentSongId, db = svDbOf(id);
+  if (!id || db === svLoadedDb) return;
+  svRender(id).then(wav => {
+    const s = songs.find(x => x.id === id);
+    if (!s || currentSongId !== id || svDbOf(id) !== db || svLoadedDb === db || (db && !wav) || document.visibilityState === 'hidden') return;
+    const swap = () => {
+      if (currentSongId !== id) return;
+      const pos = audio.currentTime, playing = !audio.paused;
+      loadAudioSrc(s.data);
+      audio.addEventListener('loadedmetadata', () => { audio.currentTime = pos; }, { once: true });
+      applySongGain(id);
+      if (playing) audio.play().catch(() => {});
+    };
+    if (audio.readyState < 1) audio.addEventListener('loadedmetadata', swap, { once: true }); else swap();
+  });
+}
+// Prépare la musique suivante pendant l'écoute, pour qu'elle soit prête même écran éteint
+function svPrepareNext() {
+  if (!SV_IS_PHONE || !currentSongId) return;
+  const key = currentPlaylistId || 'all';
+  if (shuffleMode && !(shuffleQueues[key] && shuffleQueues[key].length)) shuffleQueues[key] = fisherYatesShuffle(getQueue().filter(x => x !== currentSongId));
+  const list = getQueue();
+  const next = (manualQueue && manualQueue[0]) || svUpcoming(currentSongId, currentPlaylistId)[0] || list[0];
+  if (next) svRender(next);
+}
+audio.addEventListener('playing', () => setTimeout(svPrepareNext, 1500));
+
 function loadAudioSrc(songData) {
   svMarkUserPause();
   if (currentObjectURL) { const oldUrl = currentObjectURL; setTimeout(() => { try { URL.revokeObjectURL(oldUrl); } catch (e) {} }, 15000); currentObjectURL = null; }
+  svLoadedDb = 0;
+  if (SV_IS_PHONE) {
+    const s = songs.find(x => x.data === songData), db = s ? svDbOf(s.id) : 0;
+    const wav = db ? svReady.get(s.id + '|' + db) : null;
+    if (wav) { songData = wav; svLoadedDb = db; }
+  }
   if (songData instanceof Blob) {
     currentObjectURL = URL.createObjectURL(songData);
     audio.src = currentObjectURL;
@@ -3938,7 +3999,6 @@ function loadAudioSrc(songData) {
 // puis relance doucement la lecture une fois si le son a été perdu au changement de musique.
 let svBgGuardT = [];
 function svStartTrack(sid) {
-  svLogAdd('LANCEMENT musique ' + sid);
   svBgGuardT.forEach(clearTimeout); svBgGuardT = [];
   const t0 = Date.now();
   let tries = 0;
@@ -4048,8 +4108,8 @@ function updateMediaPosition() {
 (function initMediaSessionHandlers() {
   if (!('mediaSession' in navigator)) return;
   const set = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch (e) {} };
-  set('play',          () => { svLogAdd('MEDIASESSION play'); if (svRemoteMode()) { svTakeOver(); return; } fxResume(); audio.play(); });
-  set('pause',         () => { svLogAdd('MEDIASESSION pause (notif/système)'); svMarkUserPause(); audio.pause(); });
+  set('play',          () => { if (svRemoteMode()) { svTakeOver(); return; } fxResume(); audio.play(); });
+  set('pause',         () => { svMarkUserPause(); audio.pause(); });
   set('previoustrack', () => { if (svRemoteMode()) return; prevSong(); });
   set('nexttrack',     () => { if (svRemoteMode()) return; nextSong(); });
   set('seekbackward',  d => { audio.currentTime = Math.max(0, audio.currentTime - ((d && d.seekOffset) || 10)); });
@@ -4071,9 +4131,10 @@ function updateMediaPosition() {
 function playSongDirect(sid)        { playSong(sid, null); }
 function playSongKeepPlaylist(sid)  { playSong(sid, currentPlaylistId); }
 
-function setVolumeFromNumber(v){ let n=parseInt(v,10); if(!isFinite(n)) n=Math.round(audio.volume*100); n=Math.max(0,Math.min(100,n)); const sl=document.getElementById('volumeSlider'); if(sl) sl.value=n; setVolume(n); }
+function setVolumeFromNumber(v){ let n=parseInt(v,10); if(!isFinite(n)) n=Math.round(svVol*100); n=Math.max(0,Math.min(100,n)); const sl=document.getElementById('volumeSlider'); if(sl) sl.value=n; setVolume(n); }
 function setVolume(val) {
-  audio.volume = val / 100;
+  svVol = val / 100;
+  if (SV_IS_PHONE) applySongGain(currentSongId); else audio.volume = svVol;
   const vn = document.getElementById('volumeNum'); if (vn) vn.value = Math.round(val);
   const ic = document.querySelector('.volume-icon');
   if (ic) ic.textContent = val == 0 ? '🔇' : val < 50 ? '🔉' : '🔊';
@@ -4092,7 +4153,8 @@ function togglePlay() {
 
 function nextSong() {
   if (restartIfRepeat()) return;
-    if (manualQueue && manualQueue.length) { playSong(manualQueue.shift(), currentPlaylistId); return; }
+    if (manualQueue && manualQueue.length) { navKeepForward = true; playSong(manualQueue.shift(), currentPlaylistId); return; }
+  if (forwardStack.length) { navKeepForward = true; playSong(forwardStack.shift(), currentPlaylistId); return; }
   const list = getQueue();
   if (!list.length) return;
   const idx = list.indexOf(currentSongId);
@@ -4111,8 +4173,7 @@ function nextSong() {
 // Quand on revient en arrière, le son qu'on quitte passe en tête de la file d'attente (« Jouer ensuite »)
 function queueLeftSong() {
   if (!currentSongId) return;
-  if (!manualQueue) manualQueue = [];
-  if (manualQueue[0] !== currentSongId) manualQueue.unshift(currentSongId);
+  if (forwardStack[0] !== currentSongId) forwardStack.unshift(currentSongId);
 }
 
 function prevSong() {
@@ -4138,7 +4199,7 @@ function getQueue(pid) {
 }
 
 function toggleShuffle() { shuffleMode = !shuffleMode; shuffleQueues = {}; document.getElementById('btnShuffle').classList.toggle('active', shuffleMode); toast(shuffleMode ? '🔀 Aléatoire activé' : 'Aléatoire désactivé'); saveState(); }
-function toggleRepeat()  { repeatMode  = !repeatMode;  document.getElementById('btnRepeat').classList.toggle('active', repeatMode); audio.loop = repeatMode; toast(repeatMode ? '🔁 Répétition activée' : 'Répétition désactivée'); saveState(); }
+function toggleRepeat()  { repeatMode  = !repeatMode;  document.getElementById('btnRepeat').classList.toggle('active', repeatMode); audio.loop = repeatMode && !sleepTimerPending; toast(repeatMode ? '🔁 Répétition activée' : 'Répétition désactivée'); saveState(); }
 
 let svPreSwitchT = null, svPreSwitchSid = null;
 function svPreSwitchCheck() {
@@ -4152,7 +4213,6 @@ function svPreSwitchCheck() {
     if (currentSongId !== sid || audio.paused || audio.loop || repeatMode) return;
     const r2 = (audio.duration || 0) - audio.currentTime;
     if (r2 > 0.8) return; // l'utilisateur a bougé dans la barre : on ne fait rien
-    svLogAdd('PASSAGE ANTICIPE (r=' + r2.toFixed(2) + ')');
     handleEnded();
   }, Math.max(0, (rem - 0.12) * 1000));
 }
@@ -4160,7 +4220,6 @@ audio.addEventListener('timeupdate', svPreSwitchCheck);
 setInterval(svPreSwitchCheck, 400);
 
 function handleEnded() {
-  svLogAdd('handleEnded');
   if (sleepTimerPending || (sleepTimerEnd && Date.now() >= sleepTimerEnd)) {
     // Le minuteur est arrivé à échéance : on coupe ici, à la fin naturelle de la chanson.
     svMarkUserPause();
@@ -4242,7 +4301,7 @@ function svResumeTry() {
   if (!svResumeWanted) return;
   // On abandonne après 5 minutes, si le réglage est coupé, si tu as relancé toi-même ou si un jeu est ouvert
   if (!svPrefs.autoResume || !audio.paused || svGameOpen() || !audio.src || Date.now() - svResumeSince > 300000) { svResumeStop(); return; }
-  svResumeTries++; svLogAdd('reprise auto essai ' + svResumeTries);
+  svResumeTries++; 
   let p = null;
   try { fxResume(); p = audio.play(); } catch (e) { p = null; }
   // Échec (téléphone encore occupé ou son pas autorisé) : on retente un peu plus tard, de plus en plus espacé
@@ -4455,7 +4514,14 @@ function fxResume() {
   if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
 }
 function applySongGain(id) {
-  if (SV_IS_PHONE) return;
+  if (SV_IS_PHONE) {
+    // En attendant la copie réglée, on approche le réglage avec le volume du lecteur
+    const db = svDbOf(id);
+    audio.volume = Math.min(1, svVol * Math.pow(10, (db - svLoadedDb) / 20));
+    clearTimeout(svSwapT);
+    if (db !== svLoadedDb) svSwapT = setTimeout(svSwapCurrent, 500);
+    return;
+  }
   const db = id ? getFx(id).gainDb : 0;
   if (!audioCtx) {
     if (!db) return; // aucun réglage : on ne touche à rien
@@ -4952,21 +5018,24 @@ let sleepTimerInterval = null;
 let sleepTimerPending = false; // true = le temps est écoulé, on attend la fin de la chanson en cours
 
 function startSleepTimer(minutes) {
+  // Minuteur déjà en cours : la durée choisie s'ajoute au temps restant
+  const left = sleepTimerEnd && !sleepTimerPending ? Math.max(0, sleepTimerEnd - Date.now()) : 0;
+  const ms = left + minutes * 60 * 1000;
   cancelSleepTimer();
-  sleepTimerEnd = Date.now() + minutes * 60 * 1000;
+  sleepTimerEnd = Date.now() + ms;
   sleepTimerPending = false;
   sleepTimerId = setTimeout(() => {
     sleepTimerPending = true;
     // On laisse la répétition en boucle native se terminer normalement pour que 'ended' se déclenche
     if (audio.loop) audio.loop = false;
     updateSleepStatus();
-  }, minutes * 60 * 1000);
+  }, ms);
   updateSleepStatus();
   sleepTimerInterval = setInterval(updateSleepStatus, 1000);
   const customInput = document.getElementById('sleepCustomMinutes');
   if (customInput) customInput.value = '';
   closeModal('modal-sleep');
-  toast(`⏱ Minuteur réglé sur ${formatSleepDuration(minutes)}`);
+  toast(left ? `⏱ +${formatSleepDuration(minutes)} : arrêt dans ${formatSleepDuration(Math.ceil(ms / 60000))}` : `⏱ Minuteur réglé sur ${formatSleepDuration(minutes)}`);
 }
 
 function startCustomSleepTimer() {
@@ -4987,6 +5056,7 @@ function cancelSleepTimer() {
   if (sleepTimerInterval) { clearInterval(sleepTimerInterval); sleepTimerInterval = null; }
   sleepTimerEnd = null;
   sleepTimerPending = false;
+  audio.loop = repeatMode; // rétablit la répétition coupée par le minuteur
   const btn = document.getElementById('btnSleepTimer');
   if (btn) { btn.classList.remove('active', 'pending'); btn.title = "Minuteur d'arrêt"; }
   const st = document.getElementById('sleepStatus');
@@ -5031,6 +5101,7 @@ audio.addEventListener('timeupdate', () => {
   if (Math.floor(audio.currentTime) % 5 === 0 && Math.floor(audio.currentTime) > 0 && !svQuiet()) saveState();
 });
 document.getElementById('progressBar').addEventListener('click', e => {
+  if (!isFinite(audio.duration)) return;
   const rect = e.currentTarget.getBoundingClientRect();
   audio.currentTime = ((e.clientX - rect.left) / rect.width) * audio.duration;
 });
@@ -5080,6 +5151,13 @@ function svQCtx() {
   } catch (e) {}
   return { sid: currentSongId, pid: currentPlaylistId };
 }
+// « À venir » : d'abord les sons quittés avec « précédent », puis la suite normale
+function svUpcoming(sid, pid) {
+  const list = getQueue(pid), sq = shuffleQueues[pid || 'all'] || [];
+  const rest = sq.length ? sq : list.slice(list.indexOf(sid) + 1);
+  return forwardStack.concat(rest.filter(x => !forwardStack.includes(x)));
+}
+
 function playFromQueue(kind, qi) {
   const ctx = svQCtx();
   const pid = ctx.pid;
@@ -5089,13 +5167,16 @@ function playFromQueue(kind, qi) {
     sid = manualQueue[qi]; if (!sid) return;
     manualQueue = manualQueue.slice(qi + 1);
   } else {
-    const sq = shuffleQueues[qKey];
-    if (sq && sq.length) { sid = sq[qi]; if (!sid) return; shuffleQueues[qKey] = sq.slice(qi + 1); }
+    sid = svUpcoming(ctx.sid, pid)[qi]; if (!sid) return;
+    if (qi < forwardStack.length) forwardStack = forwardStack.slice(qi + 1);
     else {
-      const list = getQueue(pid); sid = list[list.indexOf(ctx.sid) + 1 + qi]; if (!sid) return;
+      forwardStack = [];
+      const sq = shuffleQueues[qKey];
+      if (sq && sq.includes(sid)) shuffleQueues[qKey] = sq.slice(sq.indexOf(sid) + 1);
     }
     manualQueue = [];
   }
+  navKeepForward = true;
   playSong(sid, pid);
 }
 
@@ -5119,7 +5200,7 @@ function renderQueue() {
   let html = '';
   if (curSid) {
     const s = songs.find(x => x.id === curSid);
-    if (s) { const c = COVERS[parseInt(s.id)%COVERS.length]; html += '<div class="queue-section-label">En cours</div><div class="queue-item current"><div class="queue-item-cover '+c+'">🎵</div><div class="queue-item-name">'+cleanName(s.name)+'</div></div>'; }
+    if (s) { const c = COVERS[parseInt(s.id)%COVERS.length]; html += '<div class="queue-section-label">En cours</div><div class="queue-item current"><div class="queue-item-cover '+c+'">🎵</div><div class="queue-item-name">'+escHtml(cleanName(s.name))+'</div></div>'; }
   }
   if (manualQueue && manualQueue.length) {
     html += '<div class="queue-section-label">⏭ Jouer ensuite</div>';
@@ -5129,10 +5210,7 @@ function renderQueue() {
       html += `<div class="queue-item" style="border-left:2px solid var(--green);padding-left:6px;" onclick="playFromQueue('manual',${qi})"><div class="queue-item-cover ${c}">🎵</div><div class="queue-item-name">${escHtml(cleanName(s.name))}</div></div>`;
     });
   }
-  const list = getQueue(curPid);
-  const qKey = curPid || 'all';
-  const currentQueue = shuffleQueues[qKey] || [];
-  let upcoming = currentQueue.length ? currentQueue : (list.length ? list.slice(list.indexOf(curSid)+1) : []);
+  const upcoming = svUpcoming(curSid, curPid);
   if (upcoming.length) {
     html += '<div class="queue-section-label">À venir</div>';
     upcoming.forEach((sid, qi) => {
@@ -6579,7 +6657,7 @@ function svLiveShow(st) {
 function svLiveOnState(st) {
   if (!st || st.dev === SV_DEVICE_ID || !st.title) return;
   // Un autre appareil vient de lancer une musique : on met celui-ci en pause (sans reprise automatique) et on affiche la sienne
-  if (st.playing && !audio.paused) { svLogAdd('PAUSE car autre appareil (' + st.name + ')'); svMarkUserPause(); svResumeStop(); audio.pause(); toast('⏸ Pause : la musique joue sur ' + st.name); }
+  if (st.playing && !audio.paused) { svMarkUserPause(); svResumeStop(); audio.pause(); toast('⏸ Pause : la musique joue sur ' + st.name); }
   if (audio.paused && (st.playing || st.act > svActGet())) svLiveShow(st);
 }
 // Lecture ici : on reprend la musique de l'autre appareil au même endroit
@@ -6658,7 +6736,7 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '5.0';
+const APP_VERSION = '5.1';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
 const APP_NOTES = ["Écran éteint : lecteur de maintien plus long et détectable par Android, pour que le son ne se perde plus au changement de musique ; raccourcis clavier sécurisés"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
@@ -6911,7 +6989,7 @@ function blindRound() {
   const s = b.cur;
   blindUrl = (s.data instanceof Blob) ? URL.createObjectURL(s.data) : null;
   blindAudio.src = blindUrl || s.data;
-  try { blindAudio.volume = audio.volume; } catch (e) {}
+  try { blindAudio.volume = svVol; } catch (e) {}
   const go = () => {
     if (b.tok !== token || b.answered) return;
     blindAudio.onseeked = null;
@@ -7184,7 +7262,7 @@ function mmPlay() {
   const g = mm; if (!g || g.over) return;
   mmStop();
   const dur = MM_STEPS[g.step];
-  try { mmAudio.currentTime = 0; mmAudio.muted = false; mmAudio.volume = audio.volume; } catch (e) {}
+  try { mmAudio.currentTime = 0; mmAudio.muted = false; mmAudio.volume = svVol; } catch (e) {}
   const start = () => {
     if (mm !== g || g.over) return;
     const t0 = performance.now(), d = document.getElementById('mmDisc'), f = document.getElementById('mmFg'), sg = document.querySelectorAll('.mm-seg i')[g.step];
@@ -7355,12 +7433,12 @@ function mmFinish(win) {
   // Les touches arrivent du .exe : on pilote le lecteur
   D.onAction(a => {
     if (a === 'playPause') { if (currentSongId || svRemoteMode()) togglePlay(); }
-    else if (a === 'next') nextSong();
-    else if (a === 'previous') prevSong();
+    else if (a === 'next') { if (!svRemoteMode()) nextSong(); }
+    else if (a === 'previous') { if (!svRemoteMode()) prevSong(); }
     else if (a === 'shuffle') toggleShuffle();
     else if (a === 'repeat') toggleRepeat();
     else if (a === 'volumeUp' || a === 'volumeDown') {
-      const v = Math.max(0, Math.min(100, Math.round(audio.volume * 100) + (a === 'volumeUp' ? 5 : -5)));
+      const v = Math.max(0, Math.min(100, Math.round(svVol * 100) + (a === 'volumeUp' ? 5 : -5)));
       const sl = document.getElementById('volumeSlider'); if (sl) sl.value = v;
       setVolume(v);
     }
@@ -7373,7 +7451,7 @@ function mmFinish(win) {
           title: cleanName(cur.name),
           artist: currentPlaylistId ? (playlists.find(p => p.id === currentPlaylistId)?.name || 'SoundVault') : 'SoundVault',
           playing: !audio.paused,
-          volume: Math.round(audio.volume * 100)
+          volume: Math.round(svVol * 100)
         });
       } catch (e) {}
     }, 150);
