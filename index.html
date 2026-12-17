@@ -2753,7 +2753,7 @@ function saveState() {
   try {
     localStorage.setItem('sv_state', JSON.stringify({
       currentSongId, currentPlaylistId, shuffleMode, repeatMode,
-      manualQueue, playHistory, shuffleQueues, forwardStack, svAnchor,
+      manualQueue, playHistory, shuffleQueues, forwardStack, svAnchor, svHeard,
       volume: svVol,
       currentTime: audio ? audio.currentTime : 0,
     }));
@@ -2785,6 +2785,7 @@ function restoreState() {
     if (s.playHistory) playHistory = s.playHistory;
     if (Array.isArray(s.forwardStack)) forwardStack = s.forwardStack;
     if (s.svAnchor) svAnchor = s.svAnchor;
+    if (s.svHeard) svHeard = s.svHeard;
     if (s.manualQueue) manualQueue = s.manualQueue;
     if (s.currentSongId) {
       const song = songs.find(x => x.id === s.currentSongId);
@@ -3136,7 +3137,7 @@ function playPlaylistNow(pid) {
   if (!uniqueSongs.length) return;
   let next;
   if (shuffleMode) {
-    shuffleQueues[pid] = fisherYatesShuffle(uniqueSongs);
+    shuffleQueues[pid] = svShuffleFill(pid, uniqueSongs);
     next = shuffleQueues[pid].shift();
   } else {
     delete shuffleQueues[pid];
@@ -4026,7 +4027,7 @@ function svSwapCurrent() {
 function svPrepareNext() {
   if (!SV_IS_PHONE || !currentSongId) return;
   const key = currentPlaylistId || 'all';
-  if (shuffleMode && !(shuffleQueues[key] && shuffleQueues[key].length)) shuffleQueues[key] = fisherYatesShuffle(getQueue().filter(x => x !== currentSongId));
+  if (shuffleMode && !(shuffleQueues[key] && shuffleQueues[key].length)) shuffleQueues[key] = svShuffleFill(key, getQueue());
   const list = getQueue();
   const next = (manualQueue && manualQueue[0]) || svUpcoming(currentSongId, currentPlaylistId)[0] || list[0];
   if (next) svRender(next);
@@ -4218,7 +4219,7 @@ function nextSong() {
   if (shuffleQueues[qKey] && shuffleQueues[qKey].length) {
     next = shuffleQueues[qKey].shift();
   } else if (shuffleMode) {
-    shuffleQueues[qKey] = fisherYatesShuffle(list.filter(x => x !== currentSongId));
+    shuffleQueues[qKey] = svShuffleFill(qKey, list);
     if (!shuffleQueues[qKey].length) return;
     next = shuffleQueues[qKey].shift();
   } else { next = list[(idx + 1) % list.length]; }
@@ -4246,6 +4247,32 @@ function prevSong() {
   navKeepForward = true;
   playSong(list[here >= 0 ? (here - 1 + list.length) % list.length : Math.max(pos, 0)], currentPlaylistId);
 }
+
+// ── ALÉATOIRE SANS REDITE : toute la playlist passe avant qu'un son revienne ──
+let svHeard = {}; // par playlist : les sons déjà écoutés pendant le tour en cours
+function svShuffleFill(key, list) {
+  let heard = svHeard[key] || [];
+  let pool = list.filter(x => x !== currentSongId && !heard.includes(x));
+  if (pool.length) return fisherYatesShuffle(pool);
+  // Tout a été écouté : nouveau tour, les derniers entendus sont renvoyés vers la fin
+  const recent = new Set(heard.slice(-Math.floor(list.length / 3)));
+  svHeard[key] = [];
+  pool = list.filter(x => x !== currentSongId);
+  const next = fisherYatesShuffle(pool.filter(x => !recent.has(x))).concat(fisherYatesShuffle(pool.filter(x => recent.has(x))));
+  if (list.includes(currentSongId)) next.push(currentSongId); // le son en cours fait aussi partie du tour suivant
+  return next;
+}
+let svLastMarked = null;
+audio.addEventListener('playing', () => {
+  if (!currentSongId) return;
+  const mark = (currentPlaylistId || 'all') + '|' + currentSongId;
+  if (mark === svLastMarked) return; // simple reprise après une pause
+  svLastMarked = mark;
+  const key = currentPlaylistId || 'all';
+  const heard = svHeard[key] || (svHeard[key] = []);
+  if (!heard.includes(currentSongId)) heard.push(currentSongId);
+  if (shuffleQueues[key]) shuffleQueues[key] = shuffleQueues[key].filter(x => x !== currentSongId);
+});
 
 function getQueue(pid) {
   if (pid === undefined) pid = currentPlaylistId;
@@ -4373,10 +4400,27 @@ audio.addEventListener('pause', () => {
   // Si la musique est recoupée juste après une reprise (appel encore en cours), on espace les essais pour éviter les coupures en boucle
   if (Date.now() - svLastResumeAt < 4000) svFlap = Math.min(4, svFlap + 1);
   svResumeWanted = true; svResumeSince = Date.now(); svResumeTries = 0;
+  svNeedReopen = SV_IS_PHONE; // au retour, le son peut rester muet alors que la barre avance
   svResumeSchedule(document.visibilityState === 'hidden' ? 300 : Math.min(30000, 1500 * Math.pow(2, svFlap)));
 });
 audio.addEventListener('playing', () => { clearTimeout(svFlapT); svFlapT = setTimeout(() => { svFlap = 0; }, 10000); });
 audio.addEventListener('play', () => { svResumeStop(); });
+// Téléphone : après une coupure par une autre appli (TikTok, appel…), la lecture peut repartir sans aucun son.
+// Une seule fois par coupure, on ferme puis rouvre le lecteur au même endroit pour récupérer la sortie audio.
+let svNeedReopen = false, svReopenT = null;
+function svReopen() {
+  if (!svNeedReopen || audio.paused || !audio.src) return;
+  svNeedReopen = false;
+  const at = audio.currentTime, src = audio.src;
+  svMarkUserPause(); // pause faite par l'appli : pas de reprise automatique
+  audio.pause();
+  if (svKeep) svKeep.pause();
+  audio.addEventListener('loadedmetadata', () => { if (audio.src === src) audio.currentTime = at; }, { once: true });
+  audio.load();
+  const p = audio.play();
+  if (p && p.catch) p.catch(() => { svResumeWanted = true; svResumeSince = Date.now(); svResumeSchedule(1000); });
+}
+audio.addEventListener('playing', () => { clearTimeout(svReopenT); if (svNeedReopen) svReopenT = setTimeout(svReopen, 1500); });
 const svResumeNow = () => { if (svResumeWanted) svResumeTry(); };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') svResumeNow(); });
 window.addEventListener('focus', svResumeNow);
@@ -6808,9 +6852,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '5.3';
+const APP_VERSION = '5.4';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Écran éteint : lecteur de maintien plus long et détectable par Android, pour que le son ne se perde plus au changement de musique ; raccourcis clavier sécurisés"];
+const APP_NOTES = ["Téléphone : le son revient après une coupure par une autre appli (TikTok, appel)","Aléatoire : toute la playlist passe avant qu’un son revienne"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
