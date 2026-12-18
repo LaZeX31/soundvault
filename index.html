@@ -3821,25 +3821,34 @@ function readFile(file) {
     return;
   }
   const normalized = cleanName(file.name).trim().toLowerCase();
-  if (songs.some(s => cleanName(s.name).trim().toLowerCase() === normalized)) {
+  const isDup = () => songs.some(s => cleanName(s.name).trim().toLowerCase() === normalized);
+  if (isDup()) {
     toast('⚠️ "' + cleanName(file.name) + '" est déjà dans ta bibliothèque');
     return;
   }
-  const song = { id: Date.now().toString() + Math.random().toString(36).slice(2), name: file.name, data: file, addedAt: Date.now() };
-  songs.push(song);
-  const putReq = store('songs','readwrite').put(song);
-  putReq.onerror = () => {
-    songs = songs.filter(s => s.id !== song.id);
+  // On copie le contenu du fichier en mémoire AVANT de le garder : le fichier choisi dans le sélecteur reste lié
+  // au téléphone (Android, Drive…) et peut devenir illisible après coup, ce qui laissait la musique en pause.
+  file.arrayBuffer().then(buf => {
+    if (isDup()) { toast('⚠️ "' + cleanName(file.name) + '" est déjà dans ta bibliothèque'); return; }
+    const blob = new Blob([buf], { type: 'audio/mpeg' });
+    const song = { id: Date.now().toString() + Math.random().toString(36).slice(2), name: file.name, data: blob, addedAt: Date.now() };
+    songs.push(song);
+    const putReq = store('songs','readwrite').put(song);
+    putReq.onerror = () => {
+      songs = songs.filter(s => s.id !== song.id);
+      renderSongs(); renderUploadSongs();
+      toast('❌ "' + cleanName(file.name) + '" pas sauvegardée (stockage de l\'appareil plein ?)');
+    };
     renderSongs(); renderUploadSongs();
-    toast('❌ "' + cleanName(file.name) + '" pas sauvegardée (stockage de l\'appareil plein ?)');
-  };
-  renderSongs(); renderUploadSongs();
-  toast('🎵 ' + cleanName(file.name) + ' importée !');
-  if (currentUser) {
-    pushSongToCloud(song, true).catch(() => {
-      toast('⚠️ "' + cleanName(file.name) + '" pas envoyée au cloud (réessaiera plus tard)');
-    });
-  }
+    toast('🎵 ' + cleanName(file.name) + ' importée !');
+    if (currentUser) {
+      pushSongToCloud(song, true).catch(() => {
+        toast('⚠️ "' + cleanName(file.name) + '" pas envoyée au cloud (réessaiera plus tard)');
+      });
+    }
+  }).catch(() => {
+    toast('❌ "' + cleanName(file.name) + '" illisible : réessaie de l\'ajouter');
+  });
 }
 
 // ── ADD TO PLAYLIST ──
@@ -4050,6 +4059,13 @@ function loadAudioSrc(songData) {
     audio.src = songData; // rétrocompatibilité avec d'anciennes musiques encore en base64
   }
 }
+
+// Si le fichier d'une musique ne peut pas être lu, on le dit au lieu de rester en pause sans rien afficher
+audio.addEventListener('error', () => {
+  if (!currentSongId || !audio.getAttribute('src')) return;
+  setPlayIcon(false);
+  toast('❌ Cette musique ne peut pas être lue (fichier illisible)');
+});
 
 // Lance la musique et la sécurise quand l'écran est éteint (Android) : réessaie si le téléphone refuse,
 // puis relance doucement la lecture une fois si le son a été perdu au changement de musique.
@@ -6852,9 +6868,9 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '5.4';
+const APP_VERSION = '5.5';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
-const APP_NOTES = ["Téléphone : le son revient après une coupure par une autre appli (TikTok, appel)","Aléatoire : toute la playlist passe avant qu’un son revienne"];
+const APP_NOTES = ["Ajout d’un son : le fichier est copié dans l’appli, il ne reste plus en pause à la lecture","Message clair quand une musique ne peut pas être lue"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
 document.querySelectorAll('.app-ver-text').forEach(el => { el.textContent = APP_VERSION; });
 function refreshUpdateBadge() {
