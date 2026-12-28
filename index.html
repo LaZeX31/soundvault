@@ -4445,7 +4445,7 @@ audio.addEventListener('play', () => { svResumeStop(); });
 // Une seule fois par coupure, on ferme puis rouvre le lecteur au même endroit pour récupérer la sortie audio.
 let svNeedReopen = false, svReopenT = null;
 function svReopen() {
-  if (!svNeedReopen || audio.paused || !audio.src) return;
+  if (!svNeedReopen || document.visibilityState === 'hidden' || audio.paused || !audio.src) return; // jamais pendant que tu es sur une autre appli
   svNeedReopen = false;
   const at = audio.currentTime, src = audio.src;
   svMarkUserPause(); // pause faite par l'appli : pas de reprise automatique
@@ -4457,6 +4457,15 @@ function svReopen() {
   if (p && p.catch) p.catch(() => { svResumeWanted = true; svResumeSince = Date.now(); svResumeSchedule(1000); });
 }
 audio.addEventListener('playing', () => { clearTimeout(svReopenT); if (svNeedReopen) svReopenT = setTimeout(svReopen, 1500); });
+// Retour dans SoundVault : TikTok peut avoir pris le son sans mettre la musique en pause (la barre avance, silence).
+// On rouvre donc le lecteur au même endroit après chaque absence de plus de 2 s.
+let svHiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { svHiddenAt = Date.now(); return; }
+  if (!SV_IS_PHONE || !svHiddenAt || Date.now() - svHiddenAt < 2000) return;
+  svHiddenAt = 0; svNeedReopen = true;
+  clearTimeout(svReopenT); svReopenT = setTimeout(svReopen, 400);
+});
 const svResumeNow = () => { if (svResumeWanted) svResumeTry(); };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') svResumeNow(); });
 window.addEventListener('focus', svResumeNow);
@@ -6903,7 +6912,7 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '5.6';
+const APP_VERSION = '5.7';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
 const APP_NOTES = ["Ajout d’un son : le fichier est copié dans l’appli, il ne reste plus en pause à la lecture","Message clair quand une musique ne peut pas être lue"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
