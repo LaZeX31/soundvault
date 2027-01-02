@@ -798,6 +798,9 @@ body:not(.queue-open) header {
   transition: background 0.15s;
 }
 .queue-item:hover { background: var(--bg3); }
+.queue-drag { flex-shrink: 0; width: 24px; height: 32px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 16px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.queue-item.moving { background: var(--bg4); }
+.queue-item.moving .queue-drag { cursor: grabbing; }
 .queue-item.current { background: rgba(var(--green-rgb),0.1); }
 .queue-item-cover {
   width: 32px; height: 32px;
@@ -2104,6 +2107,7 @@ header .btn-icon, header .btn-add { box-shadow: none; }
   <button class="nav-btn active" onclick="showPage('playlists')">Playlists</button>
   <button class="nav-btn" onclick="showPage('songs')">Musiques</button>
   <button class="nav-btn" onclick="showPage('upload')">+ Ajouter</button>
+  <button class="nav-btn" onclick="showPage('rappers')">Rappeurs</button>
 </div>
 
 <main>
@@ -2168,6 +2172,8 @@ header .btn-icon, header .btn-add { box-shadow: none; }
   </div>
 
   <!-- PAGE UPLOAD -->
+  <div class="page" id="page-rappers"><div id="rapList"></div></div>
+
   <div class="page" id="page-upload">
     <div class="back-bar">
       <button class="btn-back" style="margin-bottom:0;" onclick="showPage('playlists')">← Retour</button>
@@ -2943,7 +2949,8 @@ function renderPageBody(p) {
   document.querySelectorAll('.page').forEach(el => el.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(el => el.classList.remove('active'));
   document.getElementById('page-' + p).classList.add('active');
-  const navMap = { playlists:0, songs:1, upload:2 };
+  const navMap = { playlists:0, songs:1, upload:2, rappers:3 };
+  if (p === 'rappers') { rapOpen = null; rapEdit = null; renderRappers(); }
   if (navMap[p] !== undefined)
     document.querySelectorAll('.nav-btn')[navMap[p]].classList.add('active');
   // Si on quitte l'onglet Musiques, on annule le mode sélection en cours
@@ -3823,6 +3830,80 @@ function svNorm(str) { return String(str || '').normalize('NFD').replace(/[\u030
 function cleanName(name) { return name.replace(/\.(mp3|wav|ogg|m4a|flac|aac)$/i, '').replace(/_/g,' ').replace(/-/g,' '); }
 function escHtml(str)    { return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
+// ── RAPPEURS ──
+let rapOpen = null, rapEdit = null;
+function rapManual() { try { return JSON.parse(localStorage.getItem('sv_rappers') || '{}'); } catch (e) { return {}; } }
+const rapKey = n => n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+const rapSplit = t => t.split(/\s*(?:,|&|\bfeat\b\.?|\bft\b\.?|\s[x×]\s)\s*/i).map(x => x.trim()).filter(Boolean);
+// « Rappeur - Titre » ou « Titre - Rappeur » : le côté qui revient dans le plus de sons est le rappeur
+function rapGroups() {
+  const manual = rapManual(), count = {}, label = {};
+  const infos = songs.map(s => {
+    let n = s.name.replace(/\.(mp3|wav|ogg|m4a|flac|aac)$/i, '').replace(/_/g, ' ');
+    const feats = [];
+    n = n.replace(/[([]\s*(?:feat|ft)\b\.?\s*([^)\]]*)[)\]]/gi, (m, a) => { feats.push(...rapSplit(a)); return ''; }).replace(/\([^)]*\)|\[[^\]]*\]/g, '');
+    let parts = n.split(/\s+[-–—]\s+/);
+    if (parts.length < 2) parts = n.split(/[-–—]/);
+    const sides = parts.length < 2 ? [] : [parts[0], parts[parts.length - 1]].map(rapSplit);
+    sides.forEach(side => { if (side[0]) count[rapKey(side[0])] = (count[rapKey(side[0])] || 0) + 1; });
+    return { s, n, sides, feats };
+  });
+  Object.values(manual).forEach(list => list.forEach(a => { count[rapKey(a)] = (count[rapKey(a)] || 0) + 100; }));
+  const groups = {};
+  infos.forEach(({ s, n, sides, feats }) => {
+    let names = manual[s.id];
+    if (!names) {
+      if (sides.length) {
+        const score = side => side[0] ? count[rapKey(side[0])] : 0;
+        const i = score(sides[1]) > score(sides[0]) ? 1 : 0;
+        const other = sides[1 - i];
+        names = sides[i].concat(feats, other.slice(1));
+      } else {
+        const hit = Object.keys(count).filter(k => count[k] > 1 && (' ' + rapKey(n) + ' ').includes(' ' + k + ' '));
+        names = hit.concat(feats);
+      }
+    }
+    if (!names.length) names = ['Inconnu'];
+    new Set(names.map(a => { const k = rapKey(a); if (!label[k] || manual[s.id]) label[k] = a; return k; })).forEach(k => (groups[k] = groups[k] || []).push(s));
+  });
+  return Object.keys(groups).sort().map(k => ({ key: k, name: label[k].replace(/^./, c => c.toUpperCase()), songs: groups[k] }));
+}
+function renderRappers() {
+  const el = document.getElementById('rapList'), groups = rapGroups();
+  const g = groups.find(x => x.key === rapOpen);
+  const btn = (act, txt) => `<button class="nav-btn active" style="padding:9px 14px;" data-act="${act}">${txt}</button>`;
+  if (!g) {
+    rapOpen = null;
+    el.innerHTML = groups.map((x, i) => `<div class="queue-item" data-act="open" data-i="${i}"><div class="queue-item-cover ${COVERS[i % COVERS.length]}">🎤</div><div class="queue-item-name" style="font-size:14px;">${escHtml(x.name)}</div><span style="color:var(--muted);font-size:12px;">${x.songs.length}</span></div>`).join('') || '<div style="text-align:center;padding:30px;color:var(--muted);">Aucun son</div>';
+  } else {
+    el.innerHTML = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">${btn('back', '←')}<b style="flex:1;">${escHtml(g.name)}</b>${btn('all', '▶ Lire')}${btn('mix', '🔀')}</div>` + g.songs.map(s => rapEdit === s.id
+      ? `<div class="queue-item"><input class="modal-input" id="rapInput" style="margin:0;flex:1;" placeholder="Rappeur (virgule pour plusieurs)">${btn('save', 'OK')}</div>`
+      : `<div class="queue-item" data-act="play" data-id="${s.id}"><div class="queue-item-cover ${COVERS[parseInt(s.id) % COVERS.length]}">🎵</div><div class="queue-item-name" style="font-size:13px;">${escHtml(cleanName(s.name))}</div><button class="queue-remove" data-act="edit" data-id="${s.id}" aria-label="Changer le rappeur">✏️</button></div>`).join('');
+  }
+  el.onclick = ev => {
+    const t = ev.target.closest('[data-act]'); if (!t) return;
+    const act = t.dataset.act;
+    if (act === 'open') { rapOpen = groups[+t.dataset.i].key; rapEdit = null; }
+    else if (act === 'back') { rapOpen = null; rapEdit = null; }
+    else if (act === 'edit') rapEdit = t.dataset.id;
+    else if (act === 'save') {
+      const names = rapSplit(document.getElementById('rapInput').value), m = rapManual();
+      if (names.length) m[rapEdit] = names; else delete m[rapEdit]; // vide = retour à la détection automatique
+      try { localStorage.setItem('sv_rappers', JSON.stringify(m)); } catch (e) {}
+      rapEdit = null;
+    } else {
+      let ids = act === 'play' ? [t.dataset.id] : g.songs.map(s => s.id);
+      if (act === 'mix') ids = fisherYatesShuffle(ids);
+      const first = ids.shift();
+      if (act !== 'play') manualQueue = ids;
+      playSong(first, null);
+      saveState();
+      return;
+    }
+    renderRappers();
+  };
+}
+
 // ── UPLOAD ──
 document.getElementById('fileInput').addEventListener('change', e => { [...e.target.files].forEach(readFile); e.target.value = ''; });
 const zone = document.getElementById('uploadZone');
@@ -4245,7 +4326,7 @@ function nextSong() {
   if (forwardStack.length) { navKeepForward = true; playSong(forwardStack.shift(), currentPlaylistId); return; }
   const list = getQueue();
   if (!list.length) return;
-  const idx = svPos(list, currentSongId, currentPlaylistId);
+  const idx = svBase(list, currentSongId, currentPlaylistId);
   let next;
   const qKey = currentPlaylistId || 'all';
   const ok = x => !svSkip.includes(x);
@@ -5314,8 +5395,82 @@ function svQCtx() {
 // « À venir » : d'abord les sons quittés avec « précédent », puis la suite normale
 function svUpcoming(sid, pid) {
   const list = getQueue(pid), sq = shuffleQueues[pid || 'all'] || [];
-  const rest = sq.length ? sq : list.slice(svPos(list, sid, pid) + 1);
+  const rest = sq.length ? sq : list.slice(svBase(list, sid, pid) + 1);
   return forwardStack.concat(rest.filter(x => !forwardStack.includes(x) && !svSkip.includes(x)));
+}
+
+// Après un déplacement dans « À venir » : une fois l'ordre choisi terminé, on reprend après la fin d'origine
+function svBase(list, sid, pid) {
+  try {
+    const r = JSON.parse(localStorage.getItem('sv_resume') || '{}')[pid || 'all'];
+    if (r && r.at === sid && list.includes(r.from)) return list.indexOf(r.from);
+  } catch (e) {}
+  return svPos(list, sid, pid);
+}
+
+// ── DÉPLACER LES SONS DE LA FILE ──
+let svQDragging = false;
+function svQueueDragStart(ev) {
+  const handle = ev.target.closest('.queue-drag');
+  if (!handle || svQDragging || ev.button > 0) return;
+  ev.preventDefault();
+  const item = handle.parentElement, group = item.parentElement, kind = group.dataset.kind;
+  const scroller = document.getElementById('queueScroll');
+  const before = (manualQueue || []).slice();
+  let y = ev.clientY;
+  svQDragging = true;
+  item.classList.add('moving');
+  const place = () => {
+    const next = [...group.children].find(el => {
+      if (el === item) return false;
+      const r = el.getBoundingClientRect();
+      return y < r.top + r.height / 2;
+    }) || null;
+    if (next !== item.nextElementSibling) group.insertBefore(item, next);
+  };
+  // défilement automatique près du haut et du bas de la file
+  const timer = setInterval(() => {
+    const r = scroller.getBoundingClientRect();
+    const step = y < r.top + 40 ? -8 : y > r.bottom - 40 ? 8 : 0;
+    if (step) { scroller.scrollTop += step; place(); }
+  }, 16);
+  const move = e => { if (e.pointerId !== ev.pointerId) return; y = e.clientY; place(); };
+  const end = e => {
+    if (e.pointerId !== ev.pointerId) return;
+    clearInterval(timer);
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    svQDragging = false;
+    if (e.type === 'pointerup') svQueueApplyOrder(kind, [...group.children], before);
+    renderQueue();
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+}
+function svQueueApplyOrder(kind, els, before) {
+  if (kind === 'manual') {
+    if (JSON.stringify(before) !== JSON.stringify(manualQueue)) return; // la file a changé pendant le geste
+    const order = els.map(el => +el.dataset.qi);
+    manualQueue = order.map(i => before[i]).concat(before.filter((x, i) => !order.includes(i)));
+  } else {
+    const ctx = svQCtx(), key = ctx.pid || 'all';
+    const now = svUpcoming(ctx.sid, ctx.pid);
+    const moved = els.map(el => el.dataset.sid).filter(x => now.includes(x));
+    const order = moved.concat(now.filter(x => !moved.includes(x)));
+    if (JSON.stringify(order) === JSON.stringify(now)) return;
+    if (!shuffleMode) {
+      let r = {}; try { r = JSON.parse(localStorage.getItem('sv_resume') || '{}'); } catch (e) {}
+      const old = r[key];
+      const from = old && old.at === now[now.length - 1] ? old.from : now[now.length - 1];
+      r[key] = { at: order[order.length - 1], from };
+      try { localStorage.setItem('sv_resume', JSON.stringify(r)); } catch (e) {}
+    }
+    shuffleQueues[key] = order;
+    forwardStack = [];
+  }
+  saveState();
 }
 
 function playFromQueue(kind, qi) {
@@ -5355,7 +5510,9 @@ function removeFromQueue(ev, kind, qi) {
 }
 
 function renderQueue() {
+  if (svQDragging) return; // on ne redessine pas pendant un déplacement
   const el = document.getElementById('queueScroll');
+  el.onpointerdown = svQueueDragStart;
   const ctx = svQCtx(), curSid = ctx.sid, curPid = ctx.pid;
   if (activeQueueTab === 'history') {
     const pastIds = [...playHistory].reverse();
@@ -5377,21 +5534,23 @@ function renderQueue() {
     if (s) { const c = COVERS[parseInt(s.id)%COVERS.length]; html += '<div class="queue-section-label">En cours</div><div class="queue-item current"><div class="queue-item-cover '+c+'">🎵</div><div class="queue-item-name">'+escHtml(cleanName(s.name))+'</div></div>'; }
   }
   if (manualQueue && manualQueue.length) {
-    html += '<div class="queue-section-label">⏭ Jouer ensuite</div>';
+    html += '<div class="queue-section-label">⏭ Jouer ensuite</div><div data-kind="manual">';
     manualQueue.forEach((sid, qi) => {
       const s = songs.find(x => x.id === sid); if (!s) return;
       const c = COVERS[parseInt(s.id)%COVERS.length];
-      html += `<div class="queue-item" style="border-left:2px solid var(--green);padding-left:6px;" onclick="playFromQueue('manual',${qi})"><div class="queue-item-cover ${c}">🎵</div><div class="queue-item-name">${escHtml(cleanName(s.name))}</div><button class="queue-remove" aria-label="Retirer de la file" onclick="removeFromQueue(event,'manual',${qi})">✕</button></div>`;
+      html += `<div class="queue-item" style="border-left:2px solid var(--green);padding-left:6px;" data-qi="${qi}" onclick="playFromQueue('manual',${qi})"><span class="queue-drag" aria-label="Déplacer" onclick="event.stopPropagation()">⠿</span><div class="queue-item-cover ${c}">🎵</div><div class="queue-item-name">${escHtml(cleanName(s.name))}</div><button class="queue-remove" aria-label="Retirer de la file" onclick="removeFromQueue(event,'manual',${qi})">✕</button></div>`;
     });
+    html += '</div>';
   }
   const upcoming = svUpcoming(curSid, curPid);
   if (upcoming.length) {
-    html += '<div class="queue-section-label">À venir</div>';
+    html += '<div class="queue-section-label">À venir</div><div data-kind="upcoming">';
     upcoming.forEach((sid, qi) => {
       const s = songs.find(x => x.id === sid); if (!s) return;
       const c = COVERS[parseInt(s.id)%COVERS.length];
-      html += `<div class="queue-item" onclick="playFromQueue('upcoming',${qi})"><div class="queue-item-cover ${c}">🎵</div><div class="queue-item-name">${escHtml(cleanName(s.name))}</div><button class="queue-remove" aria-label="Retirer de la file" onclick="removeFromQueue(event,'upcoming',${qi})">✕</button></div>`;
+      html += `<div class="queue-item" data-sid="${sid}" onclick="playFromQueue('upcoming',${qi})"><span class="queue-drag" aria-label="Déplacer" onclick="event.stopPropagation()">⠿</span><div class="queue-item-cover ${c}">🎵</div><div class="queue-item-name">${escHtml(cleanName(s.name))}</div><button class="queue-remove" aria-label="Retirer de la file" onclick="removeFromQueue(event,'upcoming',${qi})">✕</button></div>`;
     });
+    html += '</div>';
   }
   el.innerHTML = html || '<div style="text-align:center;padding:30px;color:var(--muted);font-size:13px;">File vide</div>';
 }
@@ -6912,7 +7071,7 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '5.7';
+const APP_VERSION = '5.9';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
 const APP_NOTES = ["Ajout d’un son : le fichier est copié dans l’appli, il ne reste plus en pause à la lecture","Message clair quand une musique ne peut pas être lue"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
