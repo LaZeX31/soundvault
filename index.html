@@ -799,7 +799,8 @@ body:not(.queue-open) header {
 }
 .queue-item:hover { background: var(--bg3); }
 .queue-drag { flex-shrink: 0; width: 24px; height: 32px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 16px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
-.queue-item.moving { background: var(--bg4); }
+.queue-item.moving { background: var(--bg4); transform: scale(1.04); box-shadow: 0 8px 22px rgba(0,0,0,0.45), inset 0 0 0 2px var(--green); position: relative; z-index: 2; }
+.queue-item.moving .queue-drag { color: var(--green); }
 .queue-item.moving .queue-drag { cursor: grabbing; }
 .queue-item.current { background: rgba(var(--green-rgb),0.1); }
 .queue-item-cover {
@@ -5342,6 +5343,7 @@ function svQueueDragStart(ev) {
   let y = ev.clientY;
   svQDragging = true;
   item.classList.add('moving');
+  try { if (navigator.vibrate) navigator.vibrate(25); } catch (e) {} // petite vibration sur téléphone
   const place = () => {
     const next = [...group.children].find(el => {
       if (el === item) return false;
@@ -6993,7 +6995,7 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '6.0';
+const APP_VERSION = '6.1';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
 const APP_NOTES = ["Ajout d’un son : le fichier est copié dans l’appli, il ne reste plus en pause à la lecture","Message clair quand une musique ne peut pas être lue"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
