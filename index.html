@@ -2107,7 +2107,6 @@ header .btn-icon, header .btn-add { box-shadow: none; }
   <button class="nav-btn active" onclick="showPage('playlists')">Playlists</button>
   <button class="nav-btn" onclick="showPage('songs')">Musiques</button>
   <button class="nav-btn" onclick="showPage('upload')">+ Ajouter</button>
-  <button class="nav-btn" onclick="showPage('rappers')">Rappeurs</button>
 </div>
 
 <main>
@@ -2172,8 +2171,6 @@ header .btn-icon, header .btn-add { box-shadow: none; }
   </div>
 
   <!-- PAGE UPLOAD -->
-  <div class="page" id="page-rappers"><div id="rapList"></div></div>
-
   <div class="page" id="page-upload">
     <div class="back-bar">
       <button class="btn-back" style="margin-bottom:0;" onclick="showPage('playlists')">← Retour</button>
@@ -2949,8 +2946,7 @@ function renderPageBody(p) {
   document.querySelectorAll('.page').forEach(el => el.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(el => el.classList.remove('active'));
   document.getElementById('page-' + p).classList.add('active');
-  const navMap = { playlists:0, songs:1, upload:2, rappers:3 };
-  if (p === 'rappers') { rapOpen = null; rapEdit = null; renderRappers(); }
+  const navMap = { playlists:0, songs:1, upload:2 };
   if (navMap[p] !== undefined)
     document.querySelectorAll('.nav-btn')[navMap[p]].classList.add('active');
   // Si on quitte l'onglet Musiques, on annule le mode sélection en cours
@@ -3829,80 +3825,6 @@ function deleteSong(id) {
 function svNorm(str) { return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/gi, 'oe').replace(/æ/gi, 'ae').replace(/['’`´]/g, '').toLowerCase().trim(); }
 function cleanName(name) { return name.replace(/\.(mp3|wav|ogg|m4a|flac|aac)$/i, '').replace(/_/g,' ').replace(/-/g,' '); }
 function escHtml(str)    { return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-
-// ── RAPPEURS ──
-let rapOpen = null, rapEdit = null;
-function rapManual() { try { return JSON.parse(localStorage.getItem('sv_rappers') || '{}'); } catch (e) { return {}; } }
-const rapKey = n => n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
-const rapSplit = t => t.split(/\s*(?:,|&|\bfeat\b\.?|\bft\b\.?|\s[x×]\s)\s*/i).map(x => x.trim()).filter(Boolean);
-// « Rappeur - Titre » ou « Titre - Rappeur » : le côté qui revient dans le plus de sons est le rappeur
-function rapGroups() {
-  const manual = rapManual(), count = {}, label = {};
-  const infos = songs.map(s => {
-    let n = s.name.replace(/\.(mp3|wav|ogg|m4a|flac|aac)$/i, '').replace(/_/g, ' ');
-    const feats = [];
-    n = n.replace(/[([]\s*(?:feat|ft)\b\.?\s*([^)\]]*)[)\]]/gi, (m, a) => { feats.push(...rapSplit(a)); return ''; }).replace(/\([^)]*\)|\[[^\]]*\]/g, '');
-    let parts = n.split(/\s+[-–—]\s+/);
-    if (parts.length < 2) parts = n.split(/[-–—]/);
-    const sides = parts.length < 2 ? [] : [parts[0], parts[parts.length - 1]].map(rapSplit);
-    sides.forEach(side => { if (side[0]) count[rapKey(side[0])] = (count[rapKey(side[0])] || 0) + 1; });
-    return { s, n, sides, feats };
-  });
-  Object.values(manual).forEach(list => list.forEach(a => { count[rapKey(a)] = (count[rapKey(a)] || 0) + 100; }));
-  const groups = {};
-  infos.forEach(({ s, n, sides, feats }) => {
-    let names = manual[s.id];
-    if (!names) {
-      if (sides.length) {
-        const score = side => side[0] ? count[rapKey(side[0])] : 0;
-        const i = score(sides[1]) > score(sides[0]) ? 1 : 0;
-        const other = sides[1 - i];
-        names = sides[i].concat(feats, other.slice(1));
-      } else {
-        const hit = Object.keys(count).filter(k => count[k] > 1 && (' ' + rapKey(n) + ' ').includes(' ' + k + ' '));
-        names = hit.concat(feats);
-      }
-    }
-    if (!names.length) names = ['Inconnu'];
-    new Set(names.map(a => { const k = rapKey(a); if (!label[k] || manual[s.id]) label[k] = a; return k; })).forEach(k => (groups[k] = groups[k] || []).push(s));
-  });
-  return Object.keys(groups).sort().map(k => ({ key: k, name: label[k].replace(/^./, c => c.toUpperCase()), songs: groups[k] }));
-}
-function renderRappers() {
-  const el = document.getElementById('rapList'), groups = rapGroups();
-  const g = groups.find(x => x.key === rapOpen);
-  const btn = (act, txt) => `<button class="nav-btn active" style="padding:9px 14px;" data-act="${act}">${txt}</button>`;
-  if (!g) {
-    rapOpen = null;
-    el.innerHTML = groups.map((x, i) => `<div class="queue-item" data-act="open" data-i="${i}"><div class="queue-item-cover ${COVERS[i % COVERS.length]}">🎤</div><div class="queue-item-name" style="font-size:14px;">${escHtml(x.name)}</div><span style="color:var(--muted);font-size:12px;">${x.songs.length}</span></div>`).join('') || '<div style="text-align:center;padding:30px;color:var(--muted);">Aucun son</div>';
-  } else {
-    el.innerHTML = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">${btn('back', '←')}<b style="flex:1;">${escHtml(g.name)}</b>${btn('all', '▶ Lire')}${btn('mix', '🔀')}</div>` + g.songs.map(s => rapEdit === s.id
-      ? `<div class="queue-item"><input class="modal-input" id="rapInput" style="margin:0;flex:1;" placeholder="Rappeur (virgule pour plusieurs)">${btn('save', 'OK')}</div>`
-      : `<div class="queue-item" data-act="play" data-id="${s.id}"><div class="queue-item-cover ${COVERS[parseInt(s.id) % COVERS.length]}">🎵</div><div class="queue-item-name" style="font-size:13px;">${escHtml(cleanName(s.name))}</div><button class="queue-remove" data-act="edit" data-id="${s.id}" aria-label="Changer le rappeur">✏️</button></div>`).join('');
-  }
-  el.onclick = ev => {
-    const t = ev.target.closest('[data-act]'); if (!t) return;
-    const act = t.dataset.act;
-    if (act === 'open') { rapOpen = groups[+t.dataset.i].key; rapEdit = null; }
-    else if (act === 'back') { rapOpen = null; rapEdit = null; }
-    else if (act === 'edit') rapEdit = t.dataset.id;
-    else if (act === 'save') {
-      const names = rapSplit(document.getElementById('rapInput').value), m = rapManual();
-      if (names.length) m[rapEdit] = names; else delete m[rapEdit]; // vide = retour à la détection automatique
-      try { localStorage.setItem('sv_rappers', JSON.stringify(m)); } catch (e) {}
-      rapEdit = null;
-    } else {
-      let ids = act === 'play' ? [t.dataset.id] : g.songs.map(s => s.id);
-      if (act === 'mix') ids = fisherYatesShuffle(ids);
-      const first = ids.shift();
-      if (act !== 'play') manualQueue = ids;
-      playSong(first, null);
-      saveState();
-      return;
-    }
-    renderRappers();
-  };
-}
 
 // ── UPLOAD ──
 document.getElementById('fileInput').addEventListener('change', e => { [...e.target.files].forEach(readFile); e.target.value = ''; });
@@ -7071,7 +6993,7 @@ function svQueueRefreshIfNeeded(force) {
 
 // ── DÉTECTION D'UNE NOUVELLE VERSION ──
 // ⚠️ À chaque nouveau fichier livré, ce numéro change : c'est lui que l'appli compare.
-const APP_VERSION = '5.9';
+const APP_VERSION = '6.0';
 // Nouveautés de CETTE version (affichées dans la fenêtre de mise à jour de l'ancienne version). Garder sur UNE seule ligne.
 const APP_NOTES = ["Ajout d’un son : le fichier est copié dans l’appli, il ne reste plus en pause à la lecture","Message clair quand une musique ne peut pas être lue"];
 let updateAvailable = false, lastUpdateCheck = 0, updateInfo = null;
